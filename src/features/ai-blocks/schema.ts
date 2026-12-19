@@ -34,7 +34,7 @@ const BLOCK_TYPE_SET = new Set<string>(ALL_BLOCK_TYPES);
 const CALLOUT_TONES = new Set(['neutral', 'blue', 'amber', 'green']);
 const DB_STATUSES: readonly DatabaseStatus[] = ['À faire', 'En cours', 'En revue', 'Terminé'];
 const DB_PRIORITIES: readonly DatabasePriority[] = ['Haute', 'Moyenne', 'Basse'];
-const DB_VIEW_MODES: readonly DatabaseViewMode[] = ['table', 'kanban', 'gallery'];
+const DB_VIEW_MODES: readonly DatabaseViewMode[] = ['table', 'kanban', 'gallery', 'calendar'];
 
 export interface BlockNodeProps {
   checked?: boolean;
@@ -195,38 +195,48 @@ export const AI_BLOCKS_RESPONSE_JSON_SCHEMA: Record<string, unknown> = {
       type: 'array',
       minItems: 1,
       items: {
-        type: 'object',
-        required: ['tool'],
-        properties: {
-          tool: {
-            type: 'string',
-            enum: ['insert_block', 'update_block', 'delete_block'],
-          },
-          block: BLOCK_NODE_JSON_SCHEMA,
-          position: {
-            description: '"start", "end", ou { "after": "id" }, { "before": "id" }, { "index": 0 }',
-            oneOf: [
-              { type: 'string', enum: ['start', 'end'] },
-              {
-                type: 'object',
-                properties: {
-                  after: { type: 'string' },
-                  before: { type: 'string' },
-                  index: { type: 'integer', minimum: 0 },
-                },
-              },
-            ],
-          },
-          blockId: { type: 'string' },
-          patch: {
+        anyOf: [
+          {
             type: 'object',
+            additionalProperties: false,
+            required: ['tool', 'block'],
             properties: {
-              type: { type: 'string', enum: [...ALL_BLOCK_TYPES] },
-              content: { type: 'string' },
-              props: { type: 'object' },
+              tool: { type: 'string', enum: ['insert_block'] },
+              position: {
+                type: 'string',
+                description: '"start", "end", "after:blockId", "before:blockId" ou "index:0".',
+              },
+              block: BLOCK_NODE_JSON_SCHEMA,
             },
           },
-        },
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['tool', 'blockId', 'patch'],
+            properties: {
+              tool: { type: 'string', enum: ['update_block'] },
+              blockId: { type: 'string' },
+              patch: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  type: { type: 'string', enum: [...ALL_BLOCK_TYPES] },
+                  content: { type: 'string' },
+                  props: { type: 'object' },
+                },
+              },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['tool', 'blockId'],
+            properties: {
+              tool: { type: 'string', enum: ['delete_block'] },
+              blockId: { type: 'string' },
+            },
+          },
+        ],
       },
     },
   },
@@ -409,6 +419,10 @@ function parseInsertPosition(raw: unknown): BlockInsertPosition {
   if (typeof raw === 'string') {
     if (raw.startsWith('after:')) return { after: raw.slice(6).trim() };
     if (raw.startsWith('before:')) return { before: raw.slice(7).trim() };
+    if (raw.startsWith('index:')) {
+      const idx = Number(raw.slice(6).trim());
+      if (Number.isInteger(idx) && idx >= 0) return { index: idx };
+    }
     return 'end';
   }
   if (isRecord(raw)) {
@@ -425,14 +439,68 @@ function parseInsertPosition(raw: unknown): BlockInsertPosition {
   return 'end';
 }
 
+function tryParseJsonString(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value;
+  }
+}
+
+function describeReceivedKeys(raw: Record<string, unknown>): string {
+  const keys = Object.keys(raw);
+  return keys.length > 0 ? `reçu : clés [${keys.join(', ')}]` : 'reçu : objet vide';
+}
+
+function extractInsertBlockCandidate(raw: Record<string, unknown>): unknown {
+  const direct = tryParseJsonString(raw.block);
+  if (isRecord(direct)) return direct;
+
+  // Variantes fréquentes des modèles locaux (ex: gpt-oss:20b) :
+  // - bloc imbriqué sous un alias (node / item / data / patch)
+  for (const alias of ['node', 'item', 'data', 'payload', 'patch'] as const) {
+    const candidate = tryParseJsonString(raw[alias]);
+    if (isRecord(candidate) && typeof candidate.type === 'string') {
+      return candidate;
+    }
+  }
+
+  // - propriétés du bloc placées à plat directement sur l'action
+  if (typeof raw.type === 'string') {
+    const flat: Record<string, unknown> = {
+      type: raw.type,
+      content: raw.content ?? '',
+    };
+    if (raw.props !== undefined) flat.props = raw.props;
+    if (raw.children !== undefined) flat.children = raw.children;
+    return flat;
+  }
+
+  return direct;
+}
+
 export function validateToolCall(raw: unknown, path = 'action'): ValidationResult<BlockToolCall> {
   if (!isRecord(raw)) {
     return { ok: false, errors: [`${path} doit être un objet JSON.`] };
   }
   const tool = raw.tool;
   if (tool === 'insert_block') {
-    const blockRes = validateBlockNode(raw.block, `${path}.block`);
-    if (!blockRes.ok) return { ok: false, errors: blockRes.errors };
+    const candidate = extractInsertBlockCandidate(raw);
+    const blockRes = validateBlockNode(candidate, `${path}.block`);
+    if (!blockRes.ok) {
+      if (!isRecord(candidate)) {
+        return {
+          ok: false,
+          errors: [
+            `${path}.block doit être un objet JSON { type, content } (${describeReceivedKeys(raw)}, block=${String(raw.block)}).`,
+          ],
+        };
+      }
+      return { ok: false, errors: blockRes.errors };
+    }
     return {
       ok: true,
       value: {
@@ -510,6 +578,24 @@ export function validateAiBlockResponse(raw: unknown): ValidationResult<AIBlockR
 
   const actions: BlockToolCall[] = [];
   raw.actions.forEach((item, idx) => {
+    // Supporte le cas où le modèle regroupe plusieurs blocs dans { tool: 'insert_block', blocks: [...] }
+    if (isRecord(item) && item.tool === 'insert_block' && !item.block && Array.isArray(item.blocks)) {
+      const basePos = parseInsertPosition(item.position);
+      item.blocks.forEach((subBlock, subIdx) => {
+        const res = validateToolCall(
+          {
+            tool: 'insert_block',
+            block: subBlock,
+            position: basePos,
+          },
+          `actions[${idx}].blocks[${subIdx}]`
+        );
+        if (res.ok) actions.push(res.value);
+        else errors.push(...res.errors);
+      });
+      return;
+    }
+
     const res = validateToolCall(item, `actions[${idx}]`);
     if (res.ok) actions.push(res.value);
     else errors.push(...res.errors);

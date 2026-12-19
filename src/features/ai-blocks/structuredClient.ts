@@ -70,7 +70,7 @@ export interface StructuredRunResult {
 
 function isSchemaUnsupportedError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /HTTP (400|422)|response_format|format|json_schema|not supported|unknown field/i.test(msg);
+  return /HTTP (400|422)|response_format|format|json_schema|invalid schema|grammar|oneOf|anyOf|not supported|unknown field/i.test(msg);
 }
 
 /**
@@ -215,7 +215,16 @@ export async function runStructuredAiBlocks(params: {
       messages.push({ role: 'assistant', content: rawText.slice(0, 3000) });
       messages.push({
         role: 'user',
-        content: `La réponse précédente n'est pas conforme au schéma JSON requis.\nErreurs détectées :\n- ${lastErrors.join('\n- ')}\nCorrige et renvoie UNIQUEMENT l'objet JSON valide { "summary": string, "actions": [...] }.`,
+        content: [
+          "La réponse précédente n'est pas conforme au schéma JSON requis.",
+          'Erreurs détectées :',
+          ...lastErrors.map((e) => `- ${e}`),
+          '',
+          'Exemple EXACT attendu pour insert_block (type et content DOIVENT être dans "block") :',
+          '{"summary":"Ajout d’un titre","actions":[{"tool":"insert_block","position":"end","block":{"type":"h2","content":"Mon titre"}}]}',
+          '',
+          'Corrige et renvoie UNIQUEMENT l’objet JSON valide { "summary": string, "actions": [...] }.',
+        ].join('\n'),
       });
     }
   }

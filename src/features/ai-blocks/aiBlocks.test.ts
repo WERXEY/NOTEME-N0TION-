@@ -144,4 +144,94 @@ test('buildBlocksSystemPrompt documents all block types and tools', () => {
   assert.ok(prompt.includes('insert_block'));
   assert.ok(prompt.includes('update_block'));
   assert.ok(prompt.includes('delete_block'));
+  assert.ok(prompt.includes('"calendar"'));
+});
+
+test('validateAiBlockResponse recovers common local-model insert_block shapes and sanitizes HTML', () => {
+  const flat = validateAiBlockResponse({
+    summary: 'Ajout à plat',
+    actions: [
+      {
+        tool: 'insert_block',
+        type: 'h2',
+        content: '<script>x()</script>Section',
+        position: 'index:1',
+      },
+    ],
+  });
+  assert.equal(flat.ok, true);
+  if (flat.ok && flat.value.actions[0].tool === 'insert_block') {
+    assert.equal(flat.value.actions[0].block.type, 'h2');
+    assert.equal(flat.value.actions[0].block.content, 'Section');
+    assert.deepEqual(flat.value.actions[0].position, { index: 1 });
+  }
+
+  const stringified = validateAiBlockResponse({
+    summary: 'Bloc sérialisé en chaîne',
+    actions: [
+      {
+        tool: 'insert_block',
+        block: JSON.stringify({ type: 'paragraph', content: 'Texte parsé' }),
+        position: 'end',
+      },
+    ],
+  });
+  assert.equal(stringified.ok, true);
+  if (stringified.ok && stringified.value.actions[0].tool === 'insert_block') {
+    assert.equal(stringified.value.actions[0].block.type, 'paragraph');
+    assert.equal(stringified.value.actions[0].block.content, 'Texte parsé');
+  }
+
+  const plural = validateAiBlockResponse({
+    summary: 'Tableau blocks',
+    actions: [
+      {
+        tool: 'insert_block',
+        position: 'end',
+        blocks: [
+          { type: 'h3', content: 'Sous-titre' },
+          { type: 'todo', content: 'Tâche', props: { checked: false } },
+        ],
+      },
+    ],
+  });
+  assert.equal(plural.ok, true);
+  if (plural.ok) {
+    assert.equal(plural.value.actions.length, 2);
+    assert.equal(plural.value.actions[0].tool, 'insert_block');
+    assert.equal(plural.value.actions[1].tool, 'insert_block');
+  }
+
+  const invalid = validateAiBlockResponse({
+    summary: 'Invalide',
+    actions: [{ tool: 'insert_block', position: 'end' }],
+  });
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) {
+    assert.ok(invalid.errors[0].includes('reçu : clés [tool, position]'));
+  }
+
+  const aliasNode = validateAiBlockResponse({
+    summary: 'Alias node',
+    actions: [
+      {
+        tool: 'insert_block',
+        node: {
+          type: 'database',
+          content: '',
+          props: {
+            databaseData: {
+              title: 'Planning',
+              viewMode: 'calendar',
+              rows: [{ title: 'Lancement', status: 'À faire', priority: 'Haute' }],
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(aliasNode.ok, true);
+  if (aliasNode.ok && aliasNode.value.actions[0].tool === 'insert_block') {
+    assert.equal(aliasNode.value.actions[0].block.props?.databaseData?.viewMode, 'calendar');
+  }
 });
