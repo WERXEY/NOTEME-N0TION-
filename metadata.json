@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Notes",
+  "description": "Espace de travail modulaire façon Notion propulsé par votre modèle local GPT OSS 20B (Ollama, LM Studio ou serveur compatible OpenAI).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

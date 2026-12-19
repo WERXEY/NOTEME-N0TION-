@@ -1,0 +1,154 @@
+export type BlockType =
+  | 'paragraph'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'bullet'
+  | 'numbered'
+  | 'todo'
+  | 'toggle'
+  | 'quote'
+  | 'callout'
+  | 'code'
+  | 'divider'
+  | 'table'
+  | 'database';
+
+export type PageFont = 'sans' | 'serif' | 'mono';
+
+export type DatabaseStatus = 'À faire' | 'En cours' | 'En revue' | 'Terminé';
+export type DatabasePriority = 'Haute' | 'Moyenne' | 'Basse';
+export type DatabaseViewMode = 'table' | 'kanban' | 'gallery';
+
+export interface DatabaseRow {
+  id: string;
+  title: string;
+  status: DatabaseStatus;
+  priority: DatabasePriority;
+  category: string;
+  assignee: string;
+  dueDate: string;
+  notes: string;
+}
+
+export interface DatabaseData {
+  title: string;
+  viewMode: DatabaseViewMode;
+  rows: DatabaseRow[];
+}
+
+export interface TableData {
+  headers: string[];
+  rows: string[][];
+}
+
+export interface Block {
+  id: string;
+  type: BlockType;
+  content: string;
+  checked?: boolean;
+  isOpen?: boolean;
+  toggleBody?: string;
+  calloutIcon?: string;
+  calloutTone?: 'neutral' | 'blue' | 'amber' | 'green';
+  language?: string;
+  tableData?: TableData;
+  databaseData?: DatabaseData;
+}
+
+export interface Page {
+  id: string;
+  parentId: string | null;
+  title: string;
+  icon: string;
+  cover: string | null;
+  font: PageFont;
+  fullWidth: boolean;
+  smallText: boolean;
+  locked: boolean;
+  isFavorite: boolean;
+  isDeleted: boolean;
+  deletedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+  blocks: Block[];
+}
+
+export type AIProvider = 'ollama' | 'lmstudio' | 'openai-compatible';
+
+export type AIConnectionStatus = 'unknown' | 'checking' | 'connected' | 'error';
+
+export interface AISettings {
+  provider: AIProvider;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  temperature: number;
+  maxTokens: number;
+  stream: boolean;
+  systemPrompt: string;
+}
+
+export interface AIConnectionInfo {
+  status: AIConnectionStatus;
+  latencyMs?: number;
+  models: string[];
+  error?: string;
+  checkedAt?: number;
+}
+
+export type AIActionId =
+  | 'improve'
+  | 'fix_spelling'
+  | 'summarize'
+  | 'longer'
+  | 'shorter'
+  | 'tone_professional'
+  | 'tone_casual'
+  | 'tone_direct'
+  | 'translate_en'
+  | 'translate_es'
+  | 'translate_de'
+  | 'explain'
+  | 'extract_todos'
+  | 'continue_writing'
+  | 'brainstorm'
+  | 'outline'
+  | 'custom';
+
+export interface AIMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+  model?: string;
+  error?: string;
+  isError?: boolean;
+  contextPageTitles?: string[];
+}
+
+export interface ActiveViewState {
+  mode: 'home' | 'page';
+  pageId: string;
+}
+
+export interface TemplateDef {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  cover: string | null;
+  category: string;
+  buildBlocks: () => Block[];
+}
+
+export interface SlashCommandItem {
+  id: string;
+  group: 'ai' | 'basic' | 'advanced';
+  label: string;
+  description: string;
+  keywords: string[];
+  blockType?: BlockType;
+  aiAction?: AIActionId;
+  shortcut?: string;
+}

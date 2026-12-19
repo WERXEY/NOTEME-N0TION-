@@ -1,0 +1,25 @@
+appId: com.ateliernotes.desktop
+productName: Atelier Notes
+directories:
+  output: release
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Atelier Notes
+portable:
+  artifactName: AtelierNotes-Portable-${version}.exe

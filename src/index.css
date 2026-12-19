@@ -1,0 +1,164 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --notion-bg: #ffffff;
+    --notion-sidebar: #f7f7f5;
+    --notion-surface: #f1f1ef;
+    --notion-hover: rgba(55, 53, 47, 0.06);
+    --notion-active: rgba(55, 53, 47, 0.09);
+    --notion-border: rgba(55, 53, 47, 0.09);
+    --notion-text: #37352f;
+    --notion-text-secondary: rgba(55, 53, 47, 0.65);
+    --notion-text-muted: rgba(55, 53, 47, 0.45);
+    --notion-accent: #2383e2;
+    --notion-accent-hover: #1a6fc4;
+    --notion-ai-bg: #f6f8fb;
+    --notion-ai-border: rgba(35, 131, 226, 0.22);
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --notion-bg: #191919;
+    --notion-sidebar: #202020;
+    --notion-surface: #252525;
+    --notion-hover: rgba(255, 255, 255, 0.055);
+    --notion-active: rgba(255, 255, 255, 0.09);
+    --notion-border: rgba(255, 255, 255, 0.09);
+    --notion-text: rgba(255, 255, 255, 0.88);
+    --notion-text-secondary: rgba(255, 255, 255, 0.58);
+    --notion-text-muted: rgba(255, 255, 255, 0.38);
+    --notion-accent: #3d98f0;
+    --notion-accent-hover: #58a6f5;
+    --notion-ai-bg: #1d222a;
+    --notion-ai-border: rgba(61, 152, 240, 0.28);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--notion-bg);
+    color: var(--notion-text);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [contenteditable="true"]:focus-visible {
+    outline: 2px solid var(--notion-accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.font-notion-sans {
+  font-family: var(--font-sans);
+}
+
+.font-notion-serif {
+  font-family: var(--font-serif);
+}
+
+.font-notion-mono {
+  font-family: var(--font-mono);
+}
+
+.notion-editable:empty::before {
+  content: attr(data-placeholder);
+  color: var(--notion-text-muted);
+  pointer-events: none;
+}
+
+/* Scrollbar discrète style Notion */
+.notion-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.notion-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.notion-scroll::-webkit-scrollbar-thumb {
+  background: rgba(55, 53, 47, 0.16);
+  border-radius: 4px;
+}
+
+.dark .notion-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.notion-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(55, 53, 47, 0.28);
+}
+
+.dark .notion-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Liens et code inline dans les blocs riches */
+.notion-editable a {
+  color: var(--notion-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.notion-editable code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background-color: rgba(135, 131, 120, 0.15);
+  color: #c2410c;
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+}
+
+.dark .notion-editable code {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #fb923c;
+}
+
+.notion-editable blockquote {
+  padding-left: 1rem;
+  border-left: 1px solid var(--notion-border);
+  color: var(--notion-text-secondary);
+}
+
+.notion-ai-markdown strong {
+  font-weight: 600;
+}
+
+.notion-ai-markdown code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background-color: rgba(135, 131, 120, 0.15);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+
+.notion-ai-markdown pre {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  background-color: var(--notion-surface);
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 0.5rem 0;
+}
