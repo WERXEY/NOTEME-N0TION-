@@ -6,6 +6,11 @@ files:
   - dist/**/*
   - electron/**/*
   - package.json
+extraResources:
+  - from: electron/resources
+    to: bin
+    filter:
+      - '**/*'
 win:
   target:
     - target: nsis

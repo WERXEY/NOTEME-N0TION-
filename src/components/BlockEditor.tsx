@@ -36,12 +36,26 @@ import {
   countWordsInPage,
   createId,
   detectMarkdownShortcut,
+  escapeHtml,
   filterSlashCommands,
   pageToPlainText,
   parseSimpleMarkdownToBlocks,
+  sanitizeInlineHtml,
   stripHtml,
 } from '../utils/workspaceLogic';
 import { AI_ACTIONS, describeLocalError, streamLocalChat } from '../utils/localAi';
+import {
+  AiBlocksPreview,
+  runStructuredAiBlocks,
+  type AIBlockResponse,
+} from '../features/ai-blocks';
+import {
+  DrawingBlock,
+  createDefaultDrawingData,
+  type DrawingData,
+} from '../features/drawing-block';
+import { BacklinksPanel } from '../features/knowledge-graph';
+import { applyTaskModel } from '../features/model-routing';
 import { DatabaseBlock } from './DatabaseBlock';
 import { SLASH_COMMANDS, SlashMenu } from './SlashMenu';
 
@@ -60,6 +74,7 @@ const BLOCK_PLACEHOLDERS: Record<BlockType, string> = {
   divider: '',
   table: '',
   database: '',
+  drawing: '',
 };
 
 const CODE_LANGUAGES = ['bash', 'typescript', 'javascript', 'python', 'json', 'sql', 'markdown', 'plaintext'];
@@ -98,8 +113,9 @@ function RichTextField({
   useEffect(() => {
     const el = elRef.current;
     if (!el) return;
-    if (el.innerHTML !== value) {
-      el.innerHTML = value;
+    const safe = sanitizeInlineHtml(value);
+    if (el.innerHTML !== safe) {
+      el.innerHTML = safe;
     }
   }, [value]);
 
@@ -132,20 +148,57 @@ interface InlineAiState {
   error?: string;
 }
 
+interface StructuredAiPreviewState {
+  status: 'loading' | 'done' | 'error';
+  title: string;
+  instruction: string;
+  targetBlockId?: string;
+  targetText?: string;
+  attempt: number;
+  maxAttempts: number;
+  phase: 'generating' | 'retrying' | 'fallback_no_schema';
+  rawText: string;
+  response: AIBlockResponse | null;
+  usedSchemaConstraint?: boolean;
+  error?: string;
+}
+
 interface BlockEditorProps {
   page: Page;
+  allPages: Page[];
   aiSettings: AISettings;
   onUpdatePage: (pageId: string, patch: Partial<Page>) => void;
+  onSelectPage: (pageId: string) => void;
+  onCreatePageWithTitle: (title: string) => void;
   onOpenAiSettings: () => void;
+  onOpenVoiceModal?: () => void;
+  onOpenDocumentImport?: () => void;
+  onOpenMeetingMinutes?: () => void;
+  onOpenFlashcards?: () => void;
+  onOpenWebClipper?: () => void;
+  onOpenGraph?: () => void;
+  onOpenSemanticSearch?: () => void;
+  onRecognizeHandwriting?: (blockId: string, data: DrawingData) => void;
   onAskAiWithPrompt: (prompt: string) => void;
   onNotify: (msg: string) => void;
 }
 
 export function BlockEditor({
   page,
+  allPages,
   aiSettings,
   onUpdatePage,
+  onSelectPage,
+  onCreatePageWithTitle,
   onOpenAiSettings,
+  onOpenVoiceModal,
+  onOpenDocumentImport,
+  onOpenMeetingMinutes,
+  onOpenFlashcards,
+  onOpenWebClipper,
+  onOpenGraph,
+  onOpenSemanticSearch,
+  onRecognizeHandwriting,
   onAskAiWithPrompt,
   onNotify,
 }: BlockEditorProps) {
@@ -177,8 +230,9 @@ export function BlockEditor({
     showAiMenu: boolean;
   } | null>(null);
 
-  // Aperçu IA en ligne
+  // Aperçu IA en ligne & aperçu structuré (outils de blocs)
   const [inlineAi, setInlineAi] = useState<InlineAiState | null>(null);
+  const [structuredAi, setStructuredAi] = useState<StructuredAiPreviewState | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const registerRef = useCallback((id: string, el: HTMLElement | null) => {
@@ -310,6 +364,9 @@ export function BlockEditor({
         ],
       };
     }
+    if (type === 'drawing') {
+      base.drawingData = createDefaultDrawingData();
+    }
     return base;
   };
 
@@ -325,7 +382,7 @@ export function BlockEditor({
         else next.splice(idx + 1, 0, newBlock);
       }
       updateBlocks(next);
-      if (type !== 'divider' && type !== 'table' && type !== 'database') {
+      if (type !== 'divider' && type !== 'table' && type !== 'database' && type !== 'drawing') {
         focusBlock(newBlock.id, false);
       }
       return newBlock.id;
@@ -411,6 +468,81 @@ export function BlockEditor({
       setSlashState(null);
       setBlockMenuId(null);
 
+      // Mode structuré par outils JSON (Phase 1) pour /structure
+      if (actionId === 'structure_page') {
+        const instruction = targetText
+          ? `Structure et enrichis le passage suivant avec des blocs adaptés : « ${targetText} ».`
+          : 'Organise et structure la page entière avec des titres, listes, tâches, citations, encadrés ou tableaux pertinents sans perdre d’informations.';
+
+        setInlineAi(null);
+        setStructuredAi({
+          status: 'loading',
+          title: def.label,
+          instruction,
+          targetBlockId,
+          targetText,
+          attempt: 1,
+          maxAttempts: 3,
+          phase: 'generating',
+          rawText: '',
+          response: null,
+        });
+
+        try {
+          const routedSettings = applyTaskModel(aiSettings, 'structured');
+          const result = await runStructuredAiBlocks({
+            settings: routedSettings,
+            page,
+            instruction,
+            targetBlockId: targetBlockId || undefined,
+            targetText: targetText || undefined,
+            signal: controller.signal,
+            onProgress: (p) => {
+              setStructuredAi((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: 'loading',
+                      attempt: p.attempt,
+                      maxAttempts: p.maxAttempts,
+                      phase: p.phase,
+                      rawText: p.rawText,
+                    }
+                  : null
+              );
+            },
+          });
+          setStructuredAi((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'done',
+                  attempt: result.attempts,
+                  rawText: result.rawText,
+                  response: result.response,
+                  usedSchemaConstraint: result.usedSchemaConstraint,
+                }
+              : null
+          );
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            setStructuredAi(null);
+            return;
+          }
+          setStructuredAi((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'error',
+                  error: describeLocalError(err, aiSettings),
+                }
+              : null
+          );
+        }
+        return;
+      }
+
+      setStructuredAi(null);
       setInlineAi({
         status: 'loading',
         actionLabel: def.label,
@@ -424,10 +556,12 @@ export function BlockEditor({
       const userPrompt = def.buildPrompt(targetText, context);
 
       try {
+        const taskKey = actionId === 'summarize' ? 'summary' : 'writing';
+        const routedSettings = applyTaskModel(aiSettings, taskKey);
         const finalText = await streamLocalChat({
-          settings: aiSettings,
+          settings: routedSettings,
           messages: [
-            { role: 'system', content: aiSettings.systemPrompt },
+            { role: 'system', content: routedSettings.systemPrompt },
             { role: 'user', content: userPrompt },
           ],
           signal: controller.signal,
@@ -494,6 +628,55 @@ export function BlockEditor({
       const currentText = targetBlock ? stripHtml(targetBlock.content) : '';
       const cleaned = currentText.replace(/\/[^\s]*$/, '').trimEnd();
 
+      if (item.id === 'action_voice') {
+        updateBlock(targetId, { content: cleaned });
+        if (el) el.textContent = cleaned;
+        onOpenVoiceModal?.();
+        return;
+      }
+
+      if (item.id === 'action_import_doc') {
+        updateBlock(targetId, { content: cleaned });
+        if (el) el.textContent = cleaned;
+        onOpenDocumentImport?.();
+        return;
+      }
+
+      if (item.id === 'action_meeting') {
+        updateBlock(targetId, { content: cleaned });
+        if (el) el.textContent = cleaned;
+        onOpenMeetingMinutes?.();
+        return;
+      }
+
+      if (item.id === 'action_flashcards') {
+        updateBlock(targetId, { content: cleaned });
+        if (el) el.textContent = cleaned;
+        onOpenFlashcards?.();
+        return;
+      }
+
+      if (item.id === 'action_webclip') {
+        updateBlock(targetId, { content: cleaned });
+        if (el) el.textContent = cleaned;
+        onOpenWebClipper?.();
+        return;
+      }
+
+      if (item.id === 'action_graph') {
+        updateBlock(targetId, { content: cleaned });
+        if (el) el.textContent = cleaned;
+        onOpenGraph?.();
+        return;
+      }
+
+      if (item.id === 'action_semantic') {
+        updateBlock(targetId, { content: cleaned });
+        if (el) el.textContent = cleaned;
+        onOpenSemanticSearch?.();
+        return;
+      }
+
       if (item.aiAction) {
         updateBlock(targetId, { content: cleaned });
         if (el) el.textContent = cleaned;
@@ -503,7 +686,12 @@ export function BlockEditor({
 
       if (item.blockType) {
         const nextType = item.blockType;
-        if (nextType === 'table' || nextType === 'database' || nextType === 'divider') {
+        if (
+          nextType === 'table' ||
+          nextType === 'database' ||
+          nextType === 'divider' ||
+          nextType === 'drawing'
+        ) {
           const updated = buildNewBlock(nextType);
           updated.id = targetId;
           const next = page.blocks.map((b) => (b.id === targetId ? updated : b));
@@ -535,7 +723,21 @@ export function BlockEditor({
         focusBlock(targetId, true);
       }
     },
-    [slashState, page.blocks, updateBlock, updateBlocks, runInlineAiAction, focusBlock]
+    [
+      slashState,
+      page.blocks,
+      updateBlock,
+      updateBlocks,
+      runInlineAiAction,
+      focusBlock,
+      onOpenVoiceModal,
+      onOpenDocumentImport,
+      onOpenMeetingMinutes,
+      onOpenFlashcards,
+      onOpenWebClipper,
+      onOpenGraph,
+      onOpenSemanticSearch,
+    ]
   );
 
   const slashFiltered = useMemo(
@@ -871,6 +1073,41 @@ export function BlockEditor({
           </div>
         )}
 
+        {/* Aperçu des outils de blocs structurés (Phase 1) */}
+        {structuredAi && (
+          <AiBlocksPreview
+            title={structuredAi.title}
+            modelName={aiSettings.model}
+            status={structuredAi.status}
+            attempt={structuredAi.attempt}
+            maxAttempts={structuredAi.maxAttempts}
+            phase={structuredAi.phase}
+            rawText={structuredAi.rawText}
+            response={structuredAi.response}
+            currentBlocks={page.blocks}
+            error={structuredAi.error}
+            usedSchemaConstraint={structuredAi.usedSchemaConstraint}
+            onAccept={(nextBlocks, summary) => {
+              updateBlocks(nextBlocks);
+              setStructuredAi(null);
+              onNotify(`Modifications appliquées : ${summary}`);
+            }}
+            onRegenerate={() =>
+              void runInlineAiAction(
+                'structure_page',
+                structuredAi.targetBlockId ?? '',
+                structuredAi.targetText ?? ''
+              )
+            }
+            onCancel={() => {
+              abortRef.current?.abort();
+              setStructuredAi(null);
+            }}
+            onStop={() => abortRef.current?.abort()}
+            onOpenSettings={onOpenAiSettings}
+          />
+        )}
+
         {/* Aperçu IA GPT OSS 20B en ligne */}
         {inlineAi && (
           <div
@@ -953,7 +1190,7 @@ export function BlockEditor({
                       onClick={() => applyInlineAi('replace')}
                       className="px-3 py-1.5 text-xs font-medium rounded-md bg-[#2383E2] text-white hover:bg-[#1A6FC4]"
                     >
-                      Remplacer le bloc
+                      Accepter (remplacer)
                     </button>
                     <button
                       type="button"
@@ -981,7 +1218,7 @@ export function BlockEditor({
                       onClick={() => setInlineAi(null)}
                       className="px-2.5 py-1.5 text-xs rounded-md text-[#37352F]/55 dark:text-white/55 hover:bg-[#37352F]/6 dark:hover:bg-white/8"
                     >
-                      Ignorer
+                      Refuser
                     </button>
                   </div>
                 )}
@@ -1000,7 +1237,7 @@ export function BlockEditor({
               <div
                 key={block.id}
                 data-block-id={block.id}
-                draggable={!page.locked}
+                draggable={!page.locked && block.type !== 'drawing'}
                 onDragStart={(e) => handleDragStart(e, block.id)}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -1029,6 +1266,12 @@ export function BlockEditor({
                     </button>
                     <button
                       type="button"
+                      draggable={!page.locked && block.type === 'drawing'}
+                      onDragStart={(e) => {
+                        if (block.type === 'drawing') {
+                          handleDragStart(e as unknown as DragEvent<HTMLDivElement>, block.id);
+                        }
+                      }}
                       onClick={() =>
                         setBlockMenuId((prev) => (prev === block.id ? null : block.id))
                       }
@@ -1469,6 +1712,20 @@ export function BlockEditor({
                       }
                     />
                   )}
+
+                  {block.type === 'drawing' && block.drawingData && (
+                    <DrawingBlock
+                      data={block.drawingData}
+                      locked={page.locked}
+                      onChange={(nextDrawing) => updateBlock(block.id, { drawingData: nextDrawing })}
+                      onNotify={onNotify}
+                      onRecognizeHandwriting={
+                        onRecognizeHandwriting
+                          ? (drawing) => onRecognizeHandwriting(block.id, drawing)
+                          : undefined
+                      }
+                    />
+                  )}
                 </div>
               </div>
             );
@@ -1502,6 +1759,20 @@ export function BlockEditor({
             </button>
           </div>
         )}
+
+        <BacklinksPanel
+          page={page}
+          allPages={allPages}
+          locked={page.locked}
+          onSelectPage={onSelectPage}
+          onInsertWikiLink={(targetTitle) => {
+            const last = page.blocks[page.blocks.length - 1];
+            insertBlockAfter(last?.id ?? null, 'paragraph', `Voir [[${targetTitle}]]`);
+            onNotify(`Lien [[${targetTitle}]] ajouté.`);
+          }}
+          onCreatePageFromLink={onCreatePageWithTitle}
+          onOpenGraph={() => onOpenGraph?.()}
+        />
       </div>
 
       {/* Menu Slash / */}
@@ -1574,7 +1845,7 @@ export function BlockEditor({
             <button
               type="button"
               onClick={() => {
-                const escaped = selectionBar.text.replace(/</g, '&lt;');
+                const escaped = escapeHtml(selectionBar.text);
                 applyFormat('insertHTML', `<code>${escaped}</code>`);
                 setSelectionBar(null);
               }}

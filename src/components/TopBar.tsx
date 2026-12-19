@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ClipboardList,
   Copy,
   Cpu,
   Download,
+  FileUp,
+  Globe,
+  GraduationCap,
   Lock,
   Menu,
+  Mic,
   MoreHorizontal,
   Star,
   Trash2,
@@ -21,6 +26,11 @@ interface TopBarProps {
   onToggleSidebar: () => void;
   onSelectPage: (pageId: string) => void;
   onOpenAiPanel: () => void;
+  onOpenVoiceModal?: () => void;
+  onOpenDocumentImport?: () => void;
+  onOpenMeetingMinutes?: () => void;
+  onOpenFlashcards?: () => void;
+  onOpenWebClipper?: () => void;
   onToggleFavorite: (pageId: string) => void;
   onUpdatePage: (pageId: string, patch: Partial<Page>) => void;
   onDuplicatePage: (pageId: string) => void;
@@ -36,6 +46,11 @@ export function TopBar({
   onToggleSidebar,
   onSelectPage,
   onOpenAiPanel,
+  onOpenVoiceModal,
+  onOpenDocumentImport,
+  onOpenMeetingMinutes,
+  onOpenFlashcards,
+  onOpenWebClipper,
   onToggleFavorite,
   onUpdatePage,
   onDuplicatePage,
@@ -123,6 +138,32 @@ export function TopBar({
           <span className="hidden md:inline text-xs text-[#37352F]/45 dark:text-white/40 tabular-nums whitespace-nowrap shrink-0 mr-1">
             Modifié {formatRelativeDate(activePage.updatedAt).toLowerCase()}
           </span>
+        )}
+
+        {onOpenDocumentImport && (
+          <button
+            type="button"
+            onClick={onOpenDocumentImport}
+            aria-label="Importer un document (PDF, DOCX, PPTX, CSV, OCR)"
+            title="Importer un document (PDF, DOCX, PPTX, CSV, OCR)"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-[#37352F]/70 dark:text-white/70 hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08] whitespace-nowrap shrink-0 transition-colors"
+          >
+            <FileUp className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Importer</span>
+          </button>
+        )}
+
+        {onOpenVoiceModal && (
+          <button
+            type="button"
+            onClick={onOpenVoiceModal}
+            aria-label="Transcription vocale locale (Whisper)"
+            title="Transcription vocale locale (Whisper)"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-[#37352F]/70 dark:text-white/70 hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08] whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Mic className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Voix</span>
+          </button>
         )}
 
         <button
@@ -238,6 +279,50 @@ export function TopBar({
                       {activePage.locked ? 'Déverrouiller la page' : 'Verrouiller la page'}
                     </span>
                   </button>
+
+                  <div className="h-px bg-[#37352F]/8 dark:bg-white/8 my-1.5" />
+
+                  {onOpenMeetingMinutes && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenMeetingMinutes();
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5 text-[#2383E2] dark:text-[#58A6F5]" />
+                      <span>Compte rendu de réunion</span>
+                    </button>
+                  )}
+
+                  {onOpenFlashcards && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenFlashcards();
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5 text-[#2383E2] dark:text-[#58A6F5]" />
+                      <span>Flashcards & Quiz</span>
+                    </button>
+                  )}
+
+                  {onOpenWebClipper && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenWebClipper();
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+                    >
+                      <Globe className="w-3.5 h-3.5 text-[#2383E2] dark:text-[#58A6F5]" />
+                      <span>Clip web</span>
+                    </button>
+                  )}
 
                   <div className="h-px bg-[#37352F]/8 dark:bg-white/8 my-1.5" />
 

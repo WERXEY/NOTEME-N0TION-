@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Download, FileJson, FileText, Upload, X } from 'lucide-react';
+import { Download, FileJson, FileText, ScanText, Upload, X } from 'lucide-react';
 import type { Page } from '../types';
 
 interface ImportExportModalProps {
@@ -11,6 +11,7 @@ interface ImportExportModalProps {
   onExportJson: () => void;
   onImportMarkdown: (title: string, content: string) => void;
   onImportJson: (pages: Page[]) => void;
+  onOpenDocumentImport?: () => void;
 }
 
 export function ImportExportModal({
@@ -22,6 +23,7 @@ export function ImportExportModal({
   onExportJson,
   onImportMarkdown,
   onImportJson,
+  onOpenDocumentImport,
 }: ImportExportModalProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,9 +134,29 @@ export function ImportExportModal({
             </button>
           </div>
 
-          <div className="pt-3 border-t border-[#37352F]/10 dark:border-white/10 space-y-2">
+          <div className="pt-3 border-t border-[#37352F]/10 dark:border-white/10 space-y-2.5">
+            {onOpenDocumentImport && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenDocumentImport();
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[#2383E2]/[0.08] dark:bg-[#3D98F0]/14 border border-[#2383E2]/25 hover:bg-[#2383E2]/[0.14] text-left transition-colors"
+              >
+                <ScanText className="w-4 h-4 text-[#2383E2] dark:text-[#58A6F5] shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-medium text-[#2383E2] dark:text-[#58A6F5]">
+                    Importer PDF, DOCX, PPTX, CSV ou Image (OCR)
+                  </span>
+                  <span className="block text-[11px] text-[#37352F]/60 dark:text-white/55">
+                    Extraction locale, OCR Tesseract &amp; fond annotable
+                  </span>
+                </span>
+              </button>
+            )}
             <div className="text-xs font-medium text-[#37352F]/65 dark:text-white/60">
-              Importer un fichier (.md, .txt ou sauvegarde .json)
+              Importer une sauvegarde (.json) ou Markdown (.md, .txt)
             </div>
             <input
               ref={fileRef}
@@ -146,7 +168,7 @@ export function ImportExportModal({
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-dashed border-[#37352F]/22 dark:border-white/22 hover:bg-[#F7F7F5] dark:hover:bg-[#2A2A2A] text-xs font-medium"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-dashed border-[#37352F]/22 dark:border-white/22 hover:bg-[#F7F7F5] dark:hover:bg-[#2A2A2A] text-xs font-medium text-[#37352F] dark:text-white/90"
             >
               <Upload className="w-4 h-4" />
               Choisir un fichier sur l’ordinateur

@@ -6,11 +6,13 @@ import {
   buildModelsEndpoint,
   countWordsInPage,
   detectMarkdownShortcut,
+  escapeHtml,
   extractAllTodos,
   filterSlashCommands,
   getDescendantIds,
   normalizeBaseUrl,
   parseSimpleMarkdownToBlocks,
+  sanitizeInlineHtml,
   searchPages,
 } from './workspaceLogic';
 import type { AISettings, Page, SlashCommandItem } from '../types';
@@ -179,3 +181,16 @@ test('filterSlashCommands matches French labels and keywords', () => {
   assert.equal(filterSlashCommands(cmds, 'gpt').length, 1);
   assert.equal(filterSlashCommands(cmds, 'h2')[0].id, 'h2');
 });
+
+test('sanitizeInlineHtml strips scripts, event handlers and unsafe links', () => {
+  const dirty =
+    '<img src=x onerror=alert(1)><script>alert(2)</script><strong>Ok</strong> <a href="javascript:alert(3)">bad</a> <a href="https://example.com">bon</a>';
+  const clean = sanitizeInlineHtml(dirty);
+  assert.equal(clean.includes('<script'), false);
+  assert.equal(clean.includes('onerror'), false);
+  assert.equal(clean.includes('javascript:'), false);
+  assert.ok(clean.includes('<strong>Ok</strong>'));
+  assert.ok(clean.includes('<a href="https://example.com" target="_blank" rel="noopener noreferrer">bon</a>'));
+  assert.equal(escapeHtml('<a&"b">'), '&lt;a&amp;&quot;b&quot;&gt;');
+});
+

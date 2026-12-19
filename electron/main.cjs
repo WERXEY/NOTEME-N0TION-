@@ -1,7 +1,8 @@
-const { app, BrowserWindow, protocol, session, shell, net } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, session, shell, net } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
+const { registerWhisperIpc } = require('./whisper-service.cjs');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const APP_ORIGIN = 'app://atelier-notes';
@@ -105,6 +106,43 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  registerWhisperIpc();
+  ipcMain.handle('webclip:fetch-url', async (_event, payload) => {
+    try {
+      const rawUrl = typeof payload?.url === 'string' ? payload.url.trim() : '';
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { ok: false, error: 'Seules les URL http:// et https:// sont autorisées.' };
+      }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch(parsed.toString(), {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'AtelierNotes-WebClipper/1.0' },
+        });
+        if (!res.ok) {
+          return { ok: false, error: `HTTP ${res.status}` };
+        }
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (
+          contentType &&
+          !contentType.includes('text/html') &&
+          !contentType.includes('text/plain') &&
+          !contentType.includes('application/xhtml+xml')
+        ) {
+          return { ok: false, error: 'Format non pris en charge (attendu HTML ou texte).' };
+        }
+        const text = await res.text();
+        const capped = text.length > 2_000_000 ? text.slice(0, 2_000_000) : text;
+        return { ok: true, html: capped };
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Erreur réseau' };
+    }
+  });
   // Servir dist/ via app://atelier-notes/
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);

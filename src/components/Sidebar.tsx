@@ -6,9 +6,11 @@ import {
   Download,
   Home,
   Moon,
+  Network,
   Plus,
   Search,
   Settings,
+  Sparkles,
   Star,
   Sun,
   Trash2,
@@ -34,6 +36,8 @@ interface SidebarProps {
   onToggleFavorite: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onOpenSearch: () => void;
+  onOpenSemanticSearch?: () => void;
+  onOpenGraph?: () => void;
   onOpenAiPanel: () => void;
   onOpenAiSettings: () => void;
   onOpenTrash: () => void;
@@ -57,6 +61,8 @@ export function Sidebar({
   onToggleFavorite,
   onDeletePage,
   onOpenSearch,
+  onOpenSemanticSearch,
+  onOpenGraph,
   onOpenAiPanel,
   onOpenAiSettings,
   onOpenTrash,
@@ -287,6 +293,34 @@ export function Sidebar({
               Ctrl J
             </kbd>
           </button>
+
+          {onOpenSemanticSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSemanticSearch();
+                onCloseMobile();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] text-[#37352F]/75 dark:text-white/70 hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#2383E2] dark:text-[#58A6F5]" />
+              <span className="truncate">Recherche sémantique</span>
+            </button>
+          )}
+
+          {onOpenGraph && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenGraph();
+                onCloseMobile();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[13px] text-[#37352F]/75 dark:text-white/70 hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+            >
+              <Network className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Graphe & liens</span>
+            </button>
+          )}
         </div>
 
         {/* Arborescence scrollable */}

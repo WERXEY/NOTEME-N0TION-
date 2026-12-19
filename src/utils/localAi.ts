@@ -181,6 +181,15 @@ export const AI_ACTIONS: AIActionDefinition[] = [
       `Crée un plan Markdown structuré (titres ##, sous-parties et points clés) pour organiser le sujet suivant :\n\n${text || pageContext}`,
   },
   {
+    id: 'structure_page',
+    label: 'Structurer en blocs',
+    shortDescription: 'Réorganiser la page avec titres, listes, tâches et tableaux',
+    category: 'generate',
+    needsSelection: false,
+    buildPrompt: (text, pageContext) =>
+      `Analyse le contenu ci-dessous et propose des opérations JSON structurées (insert_block, update_block, delete_block) pour organiser clairement la page avec des titres, listes à puces, cases à cocher, encadrés ou tableaux si pertinent :\n\n${text || pageContext}`,
+  },
+  {
     id: 'translate_en',
     label: 'Traduire en anglais',
     shortDescription: 'Traduction fidèle et idiomatique',
@@ -327,17 +336,22 @@ export async function testLocalConnection(
   }
 }
 
+export type LocalResponseFormat =
+  | { type: 'json_schema'; name?: string; schema: Record<string, unknown> }
+  | { type: 'json_object' };
+
 export async function streamLocalChat(params: {
   settings: AISettings;
   messages: ChatTurn[];
   signal?: AbortSignal;
+  responseFormat?: LocalResponseFormat;
   onToken?: (delta: string, fullText: string) => void;
 }): Promise<string> {
-  const { settings, messages, signal, onToken } = params;
+  const { settings, messages, signal, responseFormat, onToken } = params;
   const endpoint = buildChatEndpoint(settings);
 
   const isOllama = settings.provider === 'ollama';
-  const payload = isOllama
+  const payload: Record<string, unknown> = isOllama
     ? {
         model: settings.model,
         messages,
@@ -346,6 +360,14 @@ export async function streamLocalChat(params: {
           temperature: settings.temperature,
           num_predict: settings.maxTokens,
         },
+        ...(responseFormat
+          ? {
+              format:
+                responseFormat.type === 'json_schema'
+                  ? responseFormat.schema
+                  : 'json',
+            }
+          : {}),
       }
     : {
         model: settings.model,
@@ -353,6 +375,21 @@ export async function streamLocalChat(params: {
         stream: settings.stream,
         temperature: settings.temperature,
         max_tokens: settings.maxTokens,
+        ...(responseFormat
+          ? {
+              response_format:
+                responseFormat.type === 'json_schema'
+                  ? {
+                      type: 'json_schema',
+                      json_schema: {
+                        name: responseFormat.name ?? 'noteme_blocks',
+                        strict: true,
+                        schema: responseFormat.schema,
+                      },
+                    }
+                  : { type: 'json_object' },
+            }
+          : {}),
       };
 
   const res = await fetch(endpoint, {

@@ -12,13 +12,17 @@ export type BlockType =
   | 'code'
   | 'divider'
   | 'table'
-  | 'database';
+  | 'database'
+  | 'drawing';
+
+import type { DrawingData } from './features/drawing-block/drawingTypes';
+export type { DrawingData };
 
 export type PageFont = 'sans' | 'serif' | 'mono';
 
 export type DatabaseStatus = 'À faire' | 'En cours' | 'En revue' | 'Terminé';
 export type DatabasePriority = 'Haute' | 'Moyenne' | 'Basse';
-export type DatabaseViewMode = 'table' | 'kanban' | 'gallery';
+export type DatabaseViewMode = 'table' | 'kanban' | 'gallery' | 'calendar';
 
 export interface DatabaseRow {
   id: string;
@@ -54,6 +58,7 @@ export interface Block {
   language?: string;
   tableData?: TableData;
   databaseData?: DatabaseData;
+  drawingData?: DrawingData;
 }
 
 export interface Page {
@@ -78,6 +83,14 @@ export type AIProvider = 'ollama' | 'lmstudio' | 'openai-compatible';
 
 export type AIConnectionStatus = 'unknown' | 'checking' | 'connected' | 'error';
 
+export type AITaskId =
+  | 'writing'
+  | 'structured'
+  | 'summary'
+  | 'meeting'
+  | 'study'
+  | 'embeddings';
+
 export interface AISettings {
   provider: AIProvider;
   baseUrl: string;
@@ -87,6 +100,7 @@ export interface AISettings {
   maxTokens: number;
   stream: boolean;
   systemPrompt: string;
+  taskModels?: Partial<Record<AITaskId, string>>;
 }
 
 export interface AIConnectionInfo {
@@ -114,6 +128,7 @@ export type AIActionId =
   | 'continue_writing'
   | 'brainstorm'
   | 'outline'
+  | 'structure_page'
   | 'custom';
 
 export interface AIMessage {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AIConnectionInfo, AIProvider, AISettings } from '../types';
+import { AI_TASK_DEFINITIONS } from '../features/model-routing';
 import { PROVIDER_PRESETS } from '../utils/localAi';
 
 interface AiSettingsModalProps {
@@ -30,6 +31,24 @@ export function AiSettingsModal({
 }: AiSettingsModalProps) {
   const [draft, setDraft] = useState<AISettings>(settings);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setDraft(settings);
+    }
+  }, [isOpen, settings]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -353,6 +372,47 @@ export function AiSettingsModal({
               onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })}
               className="w-full p-2.5 rounded-md text-xs leading-relaxed bg-[#F7F7F5] dark:bg-[#262626] border border-[#37352F]/12 dark:border-white/12 text-[#37352F] dark:text-white"
             />
+          </div>
+
+          {/* Choix du modèle local par tâche */}
+          <div className="p-4 rounded-lg bg-[#F7F7F5] dark:bg-[#242424] border border-[#37352F]/8 dark:border-white/10 space-y-2.5">
+            <div>
+              <div className="text-xs font-medium text-[#37352F] dark:text-white/90">
+                Choix du modèle par tâche (optionnel)
+              </div>
+              <p className="text-[11px] text-[#37352F]/55 dark:text-white/50">
+                Laissez vide pour utiliser le modèle principal ({draft.model || 'gpt-oss:20b'}).
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {AI_TASK_DEFINITIONS.map((task) => (
+                <div key={task.id} className="space-y-1">
+                  <label
+                    htmlFor={`task-model-${task.id}`}
+                    className="block text-[11px] font-medium text-[#37352F]/75 dark:text-white/75"
+                  >
+                    {task.label}
+                  </label>
+                  <input
+                    id={`task-model-${task.id}`}
+                    type="text"
+                    value={draft.taskModels?.[task.id] ?? ''}
+                    list="detected-local-models"
+                    placeholder={task.placeholder}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        taskModels: {
+                          ...(prev.taskModels ?? {}),
+                          [task.id]: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-md text-xs font-mono bg-white dark:bg-[#2B2B2B] border border-[#37352F]/12 dark:border-white/12 text-[#37352F] dark:text-white"
+                  />
+                </div>
+              ))}
+            </div>
           </div>
 
           <label className="inline-flex items-center gap-2 text-xs text-[#37352F]/80 dark:text-white/80 cursor-pointer">

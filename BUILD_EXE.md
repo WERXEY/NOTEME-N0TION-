@@ -9,8 +9,8 @@ Dans la version `.exe`, les requêtes vers **GPT OSS 20B** sur `http://localhost
 2. Installez **Node.js LTS** si ce n'est pas déjà fait (`https://nodejs.org`).
 3. Double-cliquez sur **`build-exe.bat`**.
 4. Une fois terminé, le dossier `release/` s'ouvre avec :
-   - `Atelier Notes Setup 0.0.0.exe` (installateur Windows classique)
-   - `AtelierNotes-Portable-0.0.0.exe` (exécutable portable sans installation)
+   - `Atelier Notes Setup 1.0.0.exe` (installateur Windows classique)
+   - `AtelierNotes-Portable-1.0.0.exe` (exécutable portable sans installation)
 
 ## Option 2 — En ligne de commande (Windows)
 ```powershell

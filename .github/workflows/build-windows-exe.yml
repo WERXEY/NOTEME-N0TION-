@@ -19,10 +19,10 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Install Electron tooling
-        run: npm install --save-dev electron electron-builder
+        run: npm install --no-audit --no-fund --save-dev electron electron-builder
 
       - name: Build web bundle
         run: npm run build
@@ -35,3 +35,4 @@ jobs:
         with:
           name: Atelier-Notes-Windows-EXE
           path: release/*.exe
+          if-no-files-found: error

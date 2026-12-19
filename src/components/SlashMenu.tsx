@@ -2,17 +2,25 @@ import { useEffect, useMemo, useRef } from 'react';
 import {
   CheckSquare,
   ChevronRight,
+  ClipboardList,
   Code,
   Columns3,
   Cpu,
+  FileUp,
+  Globe,
+  GraduationCap,
   Heading1,
   Heading2,
   Heading3,
   Lightbulb,
   List,
   ListOrdered,
+  Mic,
   Minus,
+  Network,
+  PenTool,
   Quote,
+  Search,
   Table,
   Type,
   Wand2,
@@ -22,41 +30,57 @@ import { filterSlashCommands } from '../utils/workspaceLogic';
 
 export const SLASH_COMMANDS: SlashCommandItem[] = [
   {
-    id: 'ai_continue',
+    id: 'ai_structure',
     group: 'ai',
-    label: 'Rédiger la suite (GPT OSS)',
-    description: 'Poursuivre le document avec votre modèle local',
-    keywords: ['ia', 'ai', 'gpt', 'oss', 'continuer', 'suite', 'ecrire'],
-    aiAction: 'continue_writing',
+    label: 'Structurer en blocs (/structure)',
+    description: 'Réorganiser la page via JSON : titres, listes, tâches, tableaux',
+    keywords: ['ia', 'ai', 'gpt', 'structure', 'structurer', 'blocs', 'json', 'plan'],
+    aiAction: 'structure_page',
   },
   {
     id: 'ai_summarize',
     group: 'ai',
-    label: 'Résumer la page (GPT OSS)',
+    label: 'Résumer (/résume)',
     description: 'Extraire les points clés en quelques lignes',
-    keywords: ['ia', 'ai', 'gpt', 'resumer', 'synthese'],
+    keywords: ['ia', 'ai', 'gpt', 'resume', 'résume', 'resumer', 'synthese'],
     aiAction: 'summarize',
+  },
+  {
+    id: 'ai_reformulate',
+    group: 'ai',
+    label: 'Reformuler (/reformule)',
+    description: 'Améliorer la clarté et fluidifier le style',
+    keywords: ['ia', 'ai', 'gpt', 'reformule', 'reformuler', 'ameliorer', 'reecrire'],
+    aiAction: 'improve',
+  },
+  {
+    id: 'ai_translate',
+    group: 'ai',
+    label: 'Traduire (/traduis)',
+    description: 'Traduire le passage sélectionné ou la page en anglais',
+    keywords: ['ia', 'ai', 'gpt', 'traduis', 'traduire', 'translate', 'anglais'],
+    aiAction: 'translate_en',
+  },
+  {
+    id: 'ai_continue',
+    group: 'ai',
+    label: 'Continuer (/continue)',
+    description: 'Poursuivre le document avec votre modèle local',
+    keywords: ['ia', 'ai', 'gpt', 'oss', 'continue', 'continuer', 'suite', 'ecrire'],
+    aiAction: 'continue_writing',
   },
   {
     id: 'ai_todos',
     group: 'ai',
-    label: 'Extraire les tâches (GPT OSS)',
+    label: 'Extraire les tâches',
     description: 'Transformer la page en cases à cocher',
     keywords: ['ia', 'ai', 'gpt', 'taches', 'todo', 'actions'],
     aiAction: 'extract_todos',
   },
   {
-    id: 'ai_outline',
-    group: 'ai',
-    label: 'Créer un plan (GPT OSS)',
-    description: 'Générer une structure avec titres et sous-parties',
-    keywords: ['ia', 'ai', 'gpt', 'plan', 'structure'],
-    aiAction: 'outline',
-  },
-  {
     id: 'ai_brainstorm',
     group: 'ai',
-    label: 'Trouver des idées (GPT OSS)',
+    label: 'Trouver des idées',
     description: 'Proposer 6 pistes concrètes sur le sujet',
     keywords: ['ia', 'ai', 'gpt', 'idees', 'brainstorm'],
     aiAction: 'brainstorm',
@@ -182,9 +206,87 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     keywords: ['database', 'base', 'kanban', 'galerie', 'projet'],
     blockType: 'database',
   },
+  {
+    id: 'blk_drawing',
+    group: 'advanced',
+    label: 'Zone de dessin (/dessin)',
+    description: 'Dessin libre vectoriel (stylet, tactile, souris, export PNG/SVG)',
+    keywords: ['dessin', 'drawing', 'croquis', 'schema', 'stylet', 'canvas'],
+    blockType: 'drawing',
+  },
+  {
+    id: 'action_voice',
+    group: 'advanced',
+    label: 'Transcription vocale (/voix)',
+    description: 'Dicter en direct ou importer un audio via Whisper local',
+    keywords: ['voix', 'audio', 'micro', 'dictee', 'whisper', 'transcription', 'mp3', 'wav'],
+  },
+  {
+    id: 'action_import_doc',
+    group: 'advanced',
+    label: 'Importer un document (/import)',
+    description: 'PDF, DOCX, PPTX, CSV ou Image (OCR local & fond annotable)',
+    keywords: ['import', 'importer', 'pdf', 'docx', 'pptx', 'csv', 'ocr', 'tesseract', 'image', 'scan'],
+  },
+  {
+    id: 'action_meeting',
+    group: 'advanced',
+    label: 'Compte rendu de réunion (/reunion)',
+    description: 'Résumé, décisions et actions depuis une transcription',
+    keywords: ['reunion', 'réunion', 'compte', 'rendu', 'meeting', 'decisions', 'actions'],
+  },
+  {
+    id: 'action_flashcards',
+    group: 'advanced',
+    label: 'Flashcards & Quiz (/flashcards)',
+    description: 'Cartes de révision SM-2 et QCM locaux depuis la page',
+    keywords: ['flashcards', 'quiz', 'qcm', 'revision', 'révision', 'cartes', 'etude'],
+  },
+  {
+    id: 'action_webclip',
+    group: 'advanced',
+    label: 'Clip web (/clip)',
+    description: 'Importer une URL ou coller du HTML/texte propre en blocs',
+    keywords: ['clip', 'web', 'url', 'html', 'article', 'importer'],
+  },
+  {
+    id: 'action_graph',
+    group: 'advanced',
+    label: 'Graphe de connaissances (/graphe)',
+    description: 'Visualiser les liens [[Page]] et les sous-pages',
+    keywords: ['graphe', 'graph', 'liens', 'backlinks', 'wikilink', 'reseau'],
+  },
+  {
+    id: 'action_semantic',
+    group: 'advanced',
+    label: 'Recherche sémantique (/notes)',
+    description: 'Discuter avec vos notes (embeddings locaux Ollama)',
+    keywords: ['notes', 'semantique', 'sémantique', 'rag', 'recherche', 'embeddings', 'discuter'],
+  },
 ];
 
 function renderIcon(cmd: SlashCommandItem) {
+  if (cmd.id === 'action_voice') {
+    return <Mic className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />;
+  }
+  if (cmd.id === 'action_import_doc') {
+    return <FileUp className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />;
+  }
+  if (cmd.id === 'action_meeting') {
+    return <ClipboardList className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />;
+  }
+  if (cmd.id === 'action_flashcards') {
+    return <GraduationCap className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />;
+  }
+  if (cmd.id === 'action_webclip') {
+    return <Globe className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />;
+  }
+  if (cmd.id === 'action_graph') {
+    return <Network className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />;
+  }
+  if (cmd.id === 'action_semantic') {
+    return <Search className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />;
+  }
   if (cmd.group === 'ai') {
     return cmd.aiAction === 'continue_writing' ? (
       <Cpu className="w-4 h-4 text-[#2383E2] dark:text-[#3D98F0]" />
@@ -219,6 +321,8 @@ function renderIcon(cmd: SlashCommandItem) {
       return <Table className="w-4 h-4" />;
     case 'database':
       return <Columns3 className="w-4 h-4" />;
+    case 'drawing':
+      return <PenTool className="w-4 h-4" />;
     default:
       return <Type className="w-4 h-4" />;
   }

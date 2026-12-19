@@ -11,9 +11,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AIConnectionInfo, AIMessage, AISettings, Page } from '../types';
+import type { AIConnectionInfo, AIMessage, AISettings, Block, Page } from '../types';
 import { createId, pageToPlainText } from '../utils/workspaceLogic';
 import { describeLocalError, streamLocalChat } from '../utils/localAi';
+import {
+  AiBlocksPreview,
+  runStructuredAiBlocks,
+  type AIBlockResponse,
+} from '../features/ai-blocks';
 
 interface AiPanelProps {
   isOpen: boolean;
@@ -26,6 +31,7 @@ interface AiPanelProps {
   onClose: () => void;
   onOpenSettings: () => void;
   onInsertIntoPage: (markdown: string) => void;
+  onApplyBlocks?: (nextBlocks: Block[], summary: string) => void;
   onCreatePageFromAi: (title: string, markdown: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -48,6 +54,7 @@ export function AiPanel({
   onClose,
   onOpenSettings,
   onInsertIntoPage,
+  onApplyBlocks,
   onCreatePageFromAi,
   onNotify,
 }: AiPanelProps) {
@@ -56,7 +63,19 @@ export function AiPanel({
   const [includeCurrentPage, setIncludeCurrentPage] = useState(true);
   const [extraPageIds, setExtraPageIds] = useState<string[]>([]);
   const [showContextPicker, setShowContextPicker] = useState(false);
+  const [blocksMode, setBlocksMode] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [pendingBlocks, setPendingBlocks] = useState<{
+    status: 'loading' | 'done' | 'error';
+    prompt: string;
+    attempt: number;
+    maxAttempts: number;
+    phase: 'generating' | 'retrying' | 'fallback_no_schema';
+    rawText: string;
+    response: AIBlockResponse | null;
+    usedSchemaConstraint?: boolean;
+    error?: string;
+  } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -64,9 +83,92 @@ export function AiPanel({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isStreaming]);
 
+  const runBlocksMode = async (prompt: string) => {
+    if (!activePage || !prompt.trim() || isStreaming) return;
+    setInput('');
+    setIsStreaming(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const extraPages = extraPageIds
+      .map((id) => pages.find((item) => item.id === id && !item.isDeleted))
+      .filter((p): p is Page => Boolean(p && p.id !== activePage.id));
+    const extraContext = extraPages
+      .map((p) => `### Page de référence : ${p.title}\n${pageToPlainText(p).slice(0, 2000)}`)
+      .join('\n\n');
+
+    setPendingBlocks({
+      status: 'loading',
+      prompt,
+      attempt: 1,
+      maxAttempts: 3,
+      phase: 'generating',
+      rawText: '',
+      response: null,
+    });
+
+    try {
+      const result = await runStructuredAiBlocks({
+        settings,
+        page: activePage,
+        instruction: prompt,
+        extraContext: extraContext || undefined,
+        signal: controller.signal,
+        onProgress: (p) => {
+          setPendingBlocks((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'loading',
+                  attempt: p.attempt,
+                  maxAttempts: p.maxAttempts,
+                  phase: p.phase,
+                  rawText: p.rawText,
+                }
+              : null
+          );
+        },
+      });
+      setPendingBlocks((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'done',
+              attempt: result.attempts,
+              rawText: result.rawText,
+              response: result.response,
+              usedSchemaConstraint: result.usedSchemaConstraint,
+            }
+          : null
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setPendingBlocks(null);
+      } else {
+        setPendingBlocks((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'error',
+                error: describeLocalError(err, settings),
+              }
+            : null
+        );
+      }
+    } finally {
+      setIsStreaming(false);
+      abortRef.current = null;
+    }
+  };
+
   const sendMessage = async (rawPrompt: string) => {
     const prompt = rawPrompt.trim();
     if (!prompt || isStreaming) return;
+    if (blocksMode && activePage) {
+      await runBlocksMode(prompt);
+      return;
+    }
 
     const contextPages: Page[] = [];
     if (includeCurrentPage && activePage) contextPages.push(activePage);
@@ -234,7 +336,34 @@ export function AiPanel({
 
       {/* Corps de conversation */}
       <div className="flex-1 overflow-y-auto notion-scroll p-4 space-y-4">
-        {messages.length === 0 ? (
+        {pendingBlocks && activePage && (
+          <AiBlocksPreview
+            title="Outils de blocs"
+            modelName={settings.model}
+            status={pendingBlocks.status}
+            attempt={pendingBlocks.attempt}
+            maxAttempts={pendingBlocks.maxAttempts}
+            phase={pendingBlocks.phase}
+            rawText={pendingBlocks.rawText}
+            response={pendingBlocks.response}
+            currentBlocks={activePage.blocks}
+            error={pendingBlocks.error}
+            usedSchemaConstraint={pendingBlocks.usedSchemaConstraint}
+            onAccept={(nextBlocks, summary) => {
+              onApplyBlocks?.(nextBlocks, summary);
+              setPendingBlocks(null);
+            }}
+            onRegenerate={() => void runBlocksMode(pendingBlocks.prompt)}
+            onCancel={() => {
+              abortRef.current?.abort();
+              setPendingBlocks(null);
+            }}
+            onStop={() => abortRef.current?.abort()}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
+
+        {messages.length === 0 && !pendingBlocks ? (
           <div className="space-y-5 pt-4">
             <div>
               <h2 className="text-base font-semibold text-[#37352F] dark:text-white">
@@ -377,7 +506,7 @@ export function AiPanel({
               onChange={(e) => setIncludeCurrentPage(e.target.checked)}
               className="rounded accent-[#2383E2]"
             />
-            <span className="truncate max-w-[180px]">
+            <span className="truncate max-w-[165px]">
               Inclure « {activePage?.title || 'aucune page'} »
             </span>
           </label>
@@ -389,6 +518,20 @@ export function AiPanel({
             + Autres pages ({extraPageIds.length})
           </button>
         </div>
+
+        {activePage && onApplyBlocks && (
+          <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-[#F7F7F5] dark:bg-[#252525] border border-[#37352F]/8 dark:border-white/8 text-[11px] cursor-pointer">
+            <span className="text-[#37352F]/80 dark:text-white/80">
+              Écrire avec les blocs (insert / update / delete)
+            </span>
+            <input
+              type="checkbox"
+              checked={blocksMode}
+              onChange={(e) => setBlocksMode(e.target.checked)}
+              className="accent-[#2383E2]"
+            />
+          </label>
+        )}
 
         {showContextPicker && otherPages.length > 0 && (
           <div className="max-h-28 overflow-y-auto notion-scroll p-2 rounded-md bg-[#F7F7F5] dark:bg-[#252525] space-y-1 text-xs">

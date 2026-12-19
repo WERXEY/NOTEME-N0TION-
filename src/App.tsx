@@ -18,6 +18,7 @@ import {
   getDescendantIds,
   pageToMarkdown,
   parseSimpleMarkdownToBlocks,
+  sanitizeInlineHtml,
 } from './utils/workspaceLogic';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -28,6 +29,15 @@ import { AiSettingsModal } from './components/AiSettingsModal';
 import { SearchModal } from './components/SearchModal';
 import { TrashModal } from './components/TrashModal';
 import { ImportExportModal } from './components/ImportExportModal';
+import { DocumentImportModal } from './features/document-import';
+import { VoiceTranscriptionModal } from './features/voice-transcription';
+import type { DrawingData } from './features/drawing-block';
+import { SemanticSearchModal } from './features/semantic-search';
+import { KnowledgeGraphModal } from './features/knowledge-graph';
+import { MeetingMinutesModal } from './features/meeting-minutes';
+import { HandwritingOcrModal } from './features/handwriting-ocr';
+import { FlashcardsModal } from './features/flashcards';
+import { WebClipperModal } from './features/web-clipper';
 
 const STORAGE_PAGES_KEY = 'atelier_notes_pages_v1';
 const STORAGE_AI_KEY = 'atelier_notes_ai_settings_v1';
@@ -51,7 +61,7 @@ function loadInitialAiSettings(): AISettings {
     const raw = localStorage.getItem(STORAGE_AI_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AISettings>;
-      return { ...DEFAULT_AI_SETTINGS, ...parsed };
+      return { ...DEFAULT_AI_SETTINGS, ...parsed, apiKey: '' };
     }
   } catch {
     // fallback sur les réglages par défaut
@@ -99,6 +109,18 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [importExportOpen, setImportExportOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [docImportOpen, setDocImportOpen] = useState(false);
+  const [semanticOpen, setSemanticOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [meetingOpen, setMeetingOpen] = useState(false);
+  const [meetingInitialTranscript, setMeetingInitialTranscript] = useState('');
+  const [flashcardsOpen, setFlashcardsOpen] = useState(false);
+  const [webClipOpen, setWebClipOpen] = useState(false);
+  const [handwritingTarget, setHandwritingTarget] = useState<{
+    blockId: string;
+    data: DrawingData;
+  } | null>(null);
   const [queuedAiPrompt, setQueuedAiPrompt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -120,7 +142,8 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_AI_KEY, JSON.stringify(aiSettings));
+      const { apiKey: _sessionOnly, ...persistedSettings } = aiSettings;
+      localStorage.setItem(STORAGE_AI_KEY, JSON.stringify(persistedSettings));
     } catch {
       // ignore quota errors
     }
@@ -417,8 +440,18 @@ export default function App() {
 
   const handleImportJson = useCallback(
     (importedPages: Page[]) => {
-      setPages(importedPages);
-      const first = importedPages.find((p) => !p.isDeleted);
+      const sanitized = importedPages.map((p) => ({
+        ...p,
+        blocks: Array.isArray(p.blocks)
+          ? p.blocks.map((b) =>
+              b.type === 'code'
+                ? b
+                : { ...b, content: sanitizeInlineHtml(String(b.content ?? '')) }
+            )
+          : [],
+      }));
+      setPages(sanitized);
+      const first = sanitized.find((p) => !p.isDeleted);
       if (first) setView({ mode: 'page', pageId: first.id });
       else setView({ mode: 'home', pageId: '' });
       notify('Sauvegarde JSON restaurée.');
@@ -448,6 +481,8 @@ export default function App() {
         onToggleFavorite={toggleFavorite}
         onDeletePage={deletePage}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenSemanticSearch={() => setSemanticOpen(true)}
+        onOpenGraph={() => setGraphOpen(true)}
         onOpenAiPanel={() => setAiPanelOpen(true)}
         onOpenAiSettings={() => setAiSettingsOpen(true)}
         onOpenTrash={() => setTrashOpen(true)}
@@ -464,6 +499,14 @@ export default function App() {
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
           onSelectPage={(pageId) => setView({ mode: 'page', pageId })}
           onOpenAiPanel={() => setAiPanelOpen((prev) => !prev)}
+          onOpenVoiceModal={() => setVoiceOpen(true)}
+          onOpenDocumentImport={() => setDocImportOpen(true)}
+          onOpenMeetingMinutes={() => {
+            setMeetingInitialTranscript('');
+            setMeetingOpen(true);
+          }}
+          onOpenFlashcards={() => setFlashcardsOpen(true)}
+          onOpenWebClipper={() => setWebClipOpen(true)}
           onToggleFavorite={toggleFavorite}
           onUpdatePage={updatePage}
           onDuplicatePage={duplicatePage}
@@ -486,9 +529,44 @@ export default function App() {
         ) : (
           <BlockEditor
             page={activePage}
+            allPages={pages}
             aiSettings={aiSettings}
             onUpdatePage={updatePage}
+            onSelectPage={(pageId) => setView({ mode: 'page', pageId })}
+            onCreatePageWithTitle={(title) => {
+              const now = Date.now();
+              const newPage: Page = {
+                id: createId('page'),
+                parentId: null,
+                title,
+                icon: '📄',
+                cover: null,
+                font: 'sans',
+                fullWidth: false,
+                smallText: false,
+                locked: false,
+                isFavorite: false,
+                isDeleted: false,
+                createdAt: now,
+                updatedAt: now,
+                blocks: [{ id: createId('blk'), type: 'paragraph', content: '' }],
+              };
+              setPages((prev) => [...prev, newPage]);
+              setView({ mode: 'page', pageId: newPage.id });
+              notify(`Page « ${title} » créée.`);
+            }}
             onOpenAiSettings={() => setAiSettingsOpen(true)}
+            onOpenVoiceModal={() => setVoiceOpen(true)}
+            onOpenDocumentImport={() => setDocImportOpen(true)}
+            onOpenMeetingMinutes={() => {
+              setMeetingInitialTranscript('');
+              setMeetingOpen(true);
+            }}
+            onOpenFlashcards={() => setFlashcardsOpen(true)}
+            onOpenWebClipper={() => setWebClipOpen(true)}
+            onOpenGraph={() => setGraphOpen(true)}
+            onOpenSemanticSearch={() => setSemanticOpen(true)}
+            onRecognizeHandwriting={(blockId, data) => setHandwritingTarget({ blockId, data })}
             onAskAiWithPrompt={(prompt) => {
               setQueuedAiPrompt(prompt);
               setAiPanelOpen(true);
@@ -509,6 +587,11 @@ export default function App() {
         onClose={() => setAiPanelOpen(false)}
         onOpenSettings={() => setAiSettingsOpen(true)}
         onInsertIntoPage={handleInsertMarkdownIntoActivePage}
+        onApplyBlocks={(nextBlocks, summary) => {
+          if (!activePage) return;
+          updatePage(activePage.id, { blocks: nextBlocks });
+          notify(`Blocs mis à jour : ${summary}`);
+        }}
         onCreatePageFromAi={handleCreatePageFromAi}
         onNotify={notify}
       />
@@ -553,6 +636,181 @@ export default function App() {
         onExportJson={handleExportJson}
         onImportMarkdown={handleImportMarkdown}
         onImportJson={handleImportJson}
+        onOpenDocumentImport={() => setDocImportOpen(true)}
+      />
+
+      <DocumentImportModal
+        isOpen={docImportOpen}
+        activePage={view.mode === 'page' ? activePage : null}
+        aiSettings={aiSettings}
+        onClose={() => setDocImportOpen(false)}
+        onOpenAiSettings={() => setAiSettingsOpen(true)}
+        onInsertIntoActivePage={(blocksToInsert, summary) => {
+          if (!activePage) return;
+          updatePage(activePage.id, { blocks: [...activePage.blocks, ...blocksToInsert] });
+          notify(`Document inséré : ${summary}.`);
+        }}
+        onCreateNewPage={(title, icon, blocksToInsert) => {
+          const now = Date.now();
+          const newPage: Page = {
+            id: createId('page'),
+            parentId: null,
+            title,
+            icon,
+            cover: null,
+            font: 'sans',
+            fullWidth: blocksToInsert.some((b) => b.type === 'drawing'),
+            smallText: false,
+            locked: false,
+            isFavorite: false,
+            isDeleted: false,
+            createdAt: now,
+            updatedAt: now,
+            blocks:
+              blocksToInsert.length > 0
+                ? blocksToInsert
+                : [{ id: createId('blk'), type: 'paragraph', content: '' }],
+          };
+          setPages((prev) => [...prev, newPage]);
+          setView({ mode: 'page', pageId: newPage.id });
+          notify(`Page « ${title} » créée depuis le document.`);
+        }}
+      />
+
+      <VoiceTranscriptionModal
+        isOpen={voiceOpen}
+        activePage={view.mode === 'page' ? activePage : null}
+        aiSettings={aiSettings}
+        onClose={() => setVoiceOpen(false)}
+        onOpenAiSettings={() => setAiSettingsOpen(true)}
+        onInsertPlainText={(text) => {
+          if (!activePage) return;
+          const blocks = parseSimpleMarkdownToBlocks(text);
+          updatePage(activePage.id, { blocks: [...activePage.blocks, ...blocks] });
+          notify('Transcription insérée dans la page.');
+        }}
+        onApplyStructuredBlocks={(nextBlocks, summary) => {
+          if (!activePage) return;
+          updatePage(activePage.id, { blocks: nextBlocks });
+          notify(`Transcription structurée : ${summary}`);
+        }}
+        onCreateMeetingMinutes={(text) => {
+          setMeetingInitialTranscript(text);
+          setMeetingOpen(true);
+        }}
+      />
+
+      <SemanticSearchModal
+        isOpen={semanticOpen}
+        pages={pages}
+        aiSettings={aiSettings}
+        onClose={() => setSemanticOpen(false)}
+        onSelectPage={(pageId) => setView({ mode: 'page', pageId })}
+        onOpenAiSettings={() => setAiSettingsOpen(true)}
+      />
+
+      <KnowledgeGraphModal
+        isOpen={graphOpen}
+        pages={pages}
+        activePageId={view.mode === 'page' ? activePage?.id : undefined}
+        onClose={() => setGraphOpen(false)}
+        onSelectPage={(pageId) => setView({ mode: 'page', pageId })}
+      />
+
+      <MeetingMinutesModal
+        isOpen={meetingOpen}
+        activePage={view.mode === 'page' ? activePage : null}
+        aiSettings={aiSettings}
+        initialTranscript={meetingInitialTranscript}
+        onClose={() => setMeetingOpen(false)}
+        onOpenAiSettings={() => setAiSettingsOpen(true)}
+        onCreatePage={(title, icon, blocksToInsert) => {
+          const now = Date.now();
+          const newPage: Page = {
+            id: createId('page'),
+            parentId: null,
+            title,
+            icon,
+            cover: null,
+            font: 'sans',
+            fullWidth: false,
+            smallText: false,
+            locked: false,
+            isFavorite: false,
+            isDeleted: false,
+            createdAt: now,
+            updatedAt: now,
+            blocks: blocksToInsert,
+          };
+          setPages((prev) => [...prev, newPage]);
+          setView({ mode: 'page', pageId: newPage.id });
+          notify(`Compte rendu « ${title} » créé.`);
+        }}
+        onInsertIntoActivePage={(blocksToInsert) => {
+          if (!activePage) return;
+          updatePage(activePage.id, { blocks: [...activePage.blocks, ...blocksToInsert] });
+          notify('Compte rendu inséré dans la page.');
+        }}
+      />
+
+      {activePage && (
+        <FlashcardsModal
+          isOpen={flashcardsOpen}
+          page={activePage}
+          aiSettings={aiSettings}
+          onClose={() => setFlashcardsOpen(false)}
+        />
+      )}
+
+      <WebClipperModal
+        isOpen={webClipOpen}
+        onClose={() => setWebClipOpen(false)}
+        onInsert={({ destination, title, blocks: clippedBlocks }) => {
+          if (destination === 'active_page' && activePage) {
+            updatePage(activePage.id, { blocks: [...activePage.blocks, ...clippedBlocks] });
+            notify(`Extrait web inséré (${clippedBlocks.length} blocs).`);
+            return;
+          }
+          const now = Date.now();
+          const newPage: Page = {
+            id: createId('page'),
+            parentId: null,
+            title,
+            icon: '🌐',
+            cover: null,
+            font: 'sans',
+            fullWidth: false,
+            smallText: false,
+            locked: false,
+            isFavorite: false,
+            isDeleted: false,
+            createdAt: now,
+            updatedAt: now,
+            blocks: clippedBlocks,
+          };
+          setPages((prev) => [...prev, newPage]);
+          setView({ mode: 'page', pageId: newPage.id });
+          notify(`Page « ${title} » créée depuis le web.`);
+        }}
+      />
+
+      <HandwritingOcrModal
+        isOpen={handwritingTarget !== null}
+        drawingData={handwritingTarget?.data ?? null}
+        onClose={() => setHandwritingTarget(null)}
+        onInsertResult={(content, mode) => {
+          if (!activePage || !handwritingTarget) return;
+          const idx = activePage.blocks.findIndex((b) => b.id === handwritingTarget.blockId);
+          const newBlock =
+            mode === 'latex'
+              ? { id: createId('blk'), type: 'code' as const, language: 'latex', content }
+              : { id: createId('blk'), type: 'paragraph' as const, content };
+          const next = [...activePage.blocks];
+          if (idx === -1) next.push(newBlock);
+          else next.splice(idx + 1, 0, newBlock);
+          updatePage(activePage.id, { blocks: next });
+          notify(mode === 'latex' ? 'Formule LaTeX insérée.' : 'Texte manuscrit inséré.');
+        }}
       />
 
       {/* Notification discrète */}

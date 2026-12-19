@@ -172,6 +172,13 @@ export function pageToPlainText(page: Page): string {
           }
         }
         break;
+      case 'drawing':
+        if (block.drawingData) {
+          lines.push(
+            `[Zone de dessin : ${block.drawingData.title || 'Dessin'} (${block.drawingData.strokes.length} traits)]`
+          );
+        }
+        break;
       default:
         if (text) lines.push(text);
     }
@@ -381,17 +388,25 @@ export function extractAllTodos(pages: Page[]): TodoEntry[] {
   return todos;
 }
 
+function normalizeForSearch(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
 export function filterSlashCommands(
   commands: SlashCommandItem[],
   query: string
 ): SlashCommandItem[] {
-  const q = query.trim().toLowerCase();
+  const q = normalizeForSearch(query);
   if (!q) return commands;
   return commands.filter(
     (cmd) =>
-      cmd.label.toLowerCase().includes(q) ||
-      cmd.description.toLowerCase().includes(q) ||
-      cmd.keywords.some((kw) => kw.toLowerCase().includes(q))
+      normalizeForSearch(cmd.label).includes(q) ||
+      normalizeForSearch(cmd.description).includes(q) ||
+      cmd.keywords.some((kw) => normalizeForSearch(kw).includes(q))
   );
 }
 
@@ -417,3 +432,60 @@ export function countWordsInPage(page: Page): number {
   if (!cleaned) return 0;
   return cleaned.split(/\s+/).filter(Boolean).length;
 }
+
+export function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const SAFE_INLINE_TAGS = new Set([
+  'b',
+  'strong',
+  'i',
+  'em',
+  'u',
+  's',
+  'strike',
+  'del',
+  'code',
+  'br',
+  'a',
+]);
+
+/**
+ * Conserve uniquement les balises de mise en forme inline sûres et les liens http(s).
+ * Supprime scripts, styles, gestionnaires on* et schémas javascript:/data:.
+ */
+export function sanitizeInlineHtml(raw: string): string {
+  if (!raw) return '';
+  // Supprimer intégralement les blocs dangereux et leur contenu
+  const withoutDangerousBlocks = raw
+    .replace(/<(script|style|iframe|object|embed|svg|math)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '');
+
+  return withoutDangerousBlocks.replace(/<\/?([a-zA-Z0-9-]+)([^>]*)>/g, (full, rawTag, rawAttrs) => {
+    const tag = String(rawTag).toLowerCase();
+    const isClosing = full.startsWith('</');
+    if (!SAFE_INLINE_TAGS.has(tag)) {
+      return '';
+    }
+    if (isClosing) {
+      return tag === 'br' ? '' : `</${tag}>`;
+    }
+    if (tag === 'br') return '<br>';
+    if (tag === 'a') {
+      const hrefMatch = String(rawAttrs).match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').trim();
+      if (!/^https?:\/\//i.test(href)) {
+        return '';
+      }
+      return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">`;
+    }
+    return `<${tag}>`;
+  });
+}
+
