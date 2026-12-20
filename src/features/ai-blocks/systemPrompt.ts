@@ -20,6 +20,11 @@ export const BLOCK_TOOLS_GUIDE = `Tu es l'assistant local intégré à NOTEME (A
 - "table" : comparaison ou grille structurée (content: "", props: { "tableData": { "headers": ["..."], "rows": [["..."]] } }).
 - "database" : suivi de tâches/projets avec statut & priorité (content: "", props: { "databaseData": { "title": "...", "viewMode": "table" | "kanban" | "gallery" | "calendar", "rows": [{ "title": "...", "status": "À faire" | "En cours" | "En revue" | "Terminé", "priority": "Haute" | "Moyenne" | "Basse", "category": "...", "notes": "..." }] } }).
 - "drawing" : zone de dessin libre/schéma vectoriel (content: "Titre du croquis") à proposer quand un schéma ou croquis manuscrit est utile.
+- "math" : équation mathématique LaTeX rendue visuellement (content: "", props: { "latex": "E = mc^2" }).
+- "mermaid" : diagramme Mermaid rendu en SVG (content: "", props: { "mermaidCode": "flowchart TD\\n  A[Début] --> B[Fin]" }).
+- "image" : bloc image locale (stockée dans le coffre, ne pas inventer d'URL externe).
+- "file" : bloc pièce jointe locale (PDF ou document déposé par l'utilisateur).
+- "synced" : bloc synchronisé réutilisable entre plusieurs pages (props: { "syncedGroupId": "..." }).
 
 ### Outils disponibles
 Réponds UNIQUEMENT par un objet JSON valide respectant cette structure (sans texte avant ni après, sans bloc Markdown) :

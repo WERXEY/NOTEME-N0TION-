@@ -20,6 +20,11 @@ import type {
   DatabaseViewMode,
 } from '../types';
 import { createId } from '../utils/workspaceLogic';
+import {
+  computeRelationProgress,
+  toggleDatabaseRowLink,
+  type IndexedDatabaseRow,
+} from '../features/workspace-power/databaseRelationsLogic';
 
 const STATUSES: DatabaseStatus[] = ['À faire', 'En cours', 'En revue', 'Terminé'];
 const PRIORITIES: DatabasePriority[] = ['Haute', 'Moyenne', 'Basse'];
@@ -42,6 +47,9 @@ interface DatabaseBlockProps {
   locked: boolean;
   onChange: (next: DatabaseData) => void;
   onAskAiForRow?: (row: DatabaseRow) => void;
+  allDatabaseRows?: IndexedDatabaseRow[];
+  currentPageId?: string;
+  currentBlockId?: string;
 }
 
 export function DatabaseBlock({
@@ -49,6 +57,9 @@ export function DatabaseBlock({
   locked,
   onChange,
   onAskAiForRow,
+  allDatabaseRows = [],
+  currentPageId,
+  currentBlockId,
 }: DatabaseBlockProps) {
   const [statusFilter, setStatusFilter] = useState<'Tous' | DatabaseStatus>('Tous');
   const [searchQuery, setSearchQuery] = useState('');
@@ -754,7 +765,7 @@ export function DatabaseBlock({
               </div>
               <textarea
                 id="row-notes"
-                rows={7}
+                rows={5}
                 value={activeRow.notes}
                 disabled={locked}
                 onChange={(e) => updateRow(activeRow.id, { notes: e.target.value })}
@@ -762,6 +773,76 @@ export function DatabaseBlock({
                 className="w-full p-3 rounded-md bg-[#F7F7F5] dark:bg-[#252525] border border-[#37352F]/10 dark:border-white/10 text-sm leading-relaxed text-[#37352F] dark:text-white/90 focus:outline-none focus:border-[#2383E2]"
               />
             </div>
+
+            {allDatabaseRows.length > 1 && (() => {
+              const otherRows = allDatabaseRows.filter(
+                (r) =>
+                  !(
+                    r.pageId === currentPageId &&
+                    r.blockId === currentBlockId &&
+                    r.rowId === activeRow.id
+                  )
+              );
+              if (otherRows.length === 0) return null;
+              const progress = computeRelationProgress(activeRow.linkedRows, allDatabaseRows);
+              const linkedKeys = new Set(
+                (activeRow.linkedRows ?? []).map((l) => `${l.pageId}:${l.blockId}:${l.rowId}`)
+              );
+              return (
+                <div className="space-y-2 pt-2 border-t border-[#37352F]/10 dark:border-white/10">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#37352F]/70 dark:text-white/65">
+                      Relations (autres fiches)
+                    </span>
+                    {progress.total > 0 && (
+                      <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                        {progress.done}/{progress.total} ({progress.percent}%)
+                      </span>
+                    )}
+                  </div>
+                  {progress.total > 0 && (
+                    <div className="h-1.5 w-full rounded-full bg-[#37352F]/10 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 transition-all"
+                        style={{ width: `${progress.percent}%` }}
+                      />
+                    </div>
+                  )}
+                  <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                    {otherRows.slice(0, 30).map((cand) => {
+                      const key = `${cand.pageId}:${cand.blockId}:${cand.rowId}`;
+                      const checked = linkedKeys.has(key);
+                      return (
+                        <label
+                          key={key}
+                          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[#37352F]/[0.04] dark:hover:bg-white/[0.05] text-xs cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={locked}
+                            checked={checked}
+                            onChange={() =>
+                              updateRow(activeRow.id, {
+                                linkedRows: toggleDatabaseRowLink(activeRow.linkedRows, {
+                                  pageId: cand.pageId,
+                                  blockId: cand.blockId,
+                                  rowId: cand.rowId,
+                                }),
+                              })
+                            }
+                            className="accent-[#2383E2]"
+                          />
+                          <span className="truncate flex-1">{cand.title}</span>
+                          <span className="text-[10px] text-[#37352F]/50 dark:text-white/45 shrink-0">
+                            {cand.databaseTitle} · {cand.status}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {!locked && (
               <div className="mt-auto pt-4 border-t border-[#37352F]/10 dark:border-white/10 flex justify-between items-center">

@@ -1,15 +1,26 @@
 import type { Block } from '../../types';
-import { createId } from '../../utils/workspaceLogic';
+import { createId, escapeHtml } from '../../utils/workspaceLogic';
 import { extractedTextToBlocks, htmlToBlocks } from '../document-import/parsers';
 
 /**
  * Retire les éléments bruyants d'une page HTML (scripts, styles, menus, pieds de page, commentaires).
  */
 export function stripHtmlNoise(html: string): string {
-  const cleaned = html
+  const preBlocks: string[] = [];
+  const withoutNoise = html
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style|noscript|svg|iframe|canvas|nav|footer|header|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi, (match) => {
+      const token = `__ATELIER_PRE_BLOCK_${preBlocks.length}__`;
+      preBlocks.push(match);
+      return token;
+    })
     .replace(/\s+/g, ' ');
+
+  const cleaned = withoutNoise.replace(/__ATELIER_PRE_BLOCK_(\d+)__/g, (_, index) => {
+    const idx = Number(index);
+    return Number.isInteger(idx) && preBlocks[idx] ? preBlocks[idx] : '';
+  });
 
   // Prioriser <article> ou <main> s'ils existent et contiennent assez de contenu
   const articleMatch = cleaned.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i);
@@ -86,7 +97,7 @@ export function clipWebContentToBlocks(input: {
       type: 'callout',
       calloutIcon: '🌐',
       calloutTone: 'blue',
-      content: `Source : ${input.url.trim()}`,
+      content: `Source : ${escapeHtml(input.url.trim())}`,
     });
   }
 

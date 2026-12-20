@@ -14,6 +14,7 @@ import {
   parseSimpleMarkdownToBlocks,
   sanitizeInlineHtml,
   searchPages,
+  stripHtml,
 } from './workspaceLogic';
 import type { AISettings, Page, SlashCommandItem } from '../types';
 
@@ -194,3 +195,13 @@ test('sanitizeInlineHtml strips scripts, event handlers and unsafe links', () =>
   assert.equal(escapeHtml('<a&"b">'), '&lt;a&amp;&quot;b&quot;&gt;');
 });
 
+test('stripHtml decodes &amp; last to avoid double-unescaping', () => {
+  assert.equal(stripHtml('&amp;lt;script&amp;gt;'), '&lt;script&gt;');
+});
+
+test('parseSimpleMarkdownToBlocks strips unsafe HTML tags outside code blocks', () => {
+  const blocks = parseSimpleMarkdownToBlocks('<script>x()</script>Bonjour <strong>ok</strong>');
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].content.includes('<script'), false);
+  assert.ok(blocks[0].content.includes('<strong>ok</strong>'));
+});

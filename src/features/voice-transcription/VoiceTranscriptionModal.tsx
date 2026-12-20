@@ -21,6 +21,7 @@ import {
   runStructuredAiBlocks,
   type AIBlockResponse,
 } from '../ai-blocks';
+import { applyTaskModel, resolveTaskModel } from '../model-routing';
 import { formatBytes, formatDuration } from './audioUtils';
 import {
   WHISPER_LANGUAGES,
@@ -264,9 +265,10 @@ export function VoiceTranscriptionModal({
       response: null,
     });
 
+    const routedSettings = applyTaskModel(aiSettings, 'structured');
     try {
       const res = await runStructuredAiBlocks({
-        settings: aiSettings,
+        settings: routedSettings,
         page: activePage,
         instruction: `À partir de cette transcription vocale brute, génère des blocs structurés (titres h2/h3, paragraphes propres, listes à puces et tâches à cocher si des actions sont mentionnées) en corrigeant la ponctuation sans inventer d'informations :\n\n"""\n${transcript.trim()}\n"""`,
         signal: controller.signal,
@@ -307,7 +309,7 @@ export function VoiceTranscriptionModal({
           ? {
               ...prev,
               status: 'error',
-              error: describeLocalError(err, aiSettings),
+              error: describeLocalError(err, routedSettings),
             }
           : null
       );
@@ -723,7 +725,7 @@ export function VoiceTranscriptionModal({
           {aiPreview && activePage && (
             <AiBlocksPreview
               title="Structuration de la transcription"
-              modelName={aiSettings.model}
+              modelName={resolveTaskModel(aiSettings, 'structured')}
               status={aiPreview.status}
               attempt={aiPreview.attempt}
               maxAttempts={aiPreview.maxAttempts}

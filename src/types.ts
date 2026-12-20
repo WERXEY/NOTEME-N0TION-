@@ -13,10 +13,35 @@ export type BlockType =
   | 'divider'
   | 'table'
   | 'database'
-  | 'drawing';
+  | 'drawing'
+  | 'math'
+  | 'mermaid'
+  | 'image'
+  | 'file'
+  | 'synced';
 
 import type { DrawingData } from './features/drawing-block/drawingTypes';
 export type { DrawingData };
+
+export interface AttachmentMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  storage: 'vault' | 'idb' | 'dataurl';
+  caption?: string;
+  /** Chemin relatif sûr dans attachments/ (uniquement si storage === 'vault') */
+  vaultFileName?: string;
+  /** Miniature / URL inline de secours pour les petits fichiers */
+  dataUrl?: string;
+  width?: number;
+}
+
+export interface DatabaseRowLink {
+  pageId: string;
+  blockId: string;
+  rowId: string;
+}
 
 export type PageFont = 'sans' | 'serif' | 'mono';
 
@@ -33,6 +58,7 @@ export interface DatabaseRow {
   assignee: string;
   dueDate: string;
   notes: string;
+  linkedRows?: DatabaseRowLink[];
 }
 
 export interface DatabaseData {
@@ -59,11 +85,20 @@ export interface Block {
   tableData?: TableData;
   databaseData?: DatabaseData;
   drawingData?: DrawingData;
+  latex?: string;
+  mermaidCode?: string;
+  attachment?: AttachmentMeta;
+  syncedGroupId?: string;
 }
 
 export interface Page {
   id: string;
   parentId: string | null;
+  order?: number;
+  tags?: string[];
+  isDailyNote?: boolean;
+  dailyDate?: string;
+  foldedHeadingIds?: string[];
   title: string;
   icon: string;
   cover: string | null;

@@ -108,6 +108,65 @@ declare global {
       webclip?: {
         fetchUrl: (url: string) => Promise<{ ok: boolean; html?: string; error?: string }>;
       };
+      vault?: {
+        getInfo: () => Promise<{
+          ok: boolean;
+          vaultPath: string | null;
+          exists: boolean;
+          lastSavedAt: string | null;
+          mtimeMs?: number | null;
+          encrypted?: boolean;
+        }>;
+        chooseFolder: () => Promise<{ ok: boolean; canceled?: boolean; vaultPath?: string }>;
+        clearFolder: () => Promise<{ ok: boolean }>;
+        saveAll: (
+          payload:
+            | unknown[]
+            | {
+                pages?: unknown[];
+                encryptedEnvelope?: unknown;
+                expectedMtimeMs?: number | null;
+                force?: boolean;
+              }
+        ) => Promise<{
+          ok: boolean;
+          conflict?: boolean;
+          externalMtimeMs?: number | null;
+          mtimeMs?: number | null;
+          vaultPath?: string;
+          savedAt?: string;
+          error?: string;
+        }>;
+        loadAll: () => Promise<{
+          ok: boolean;
+          vaultPath?: string | null;
+          pages?: unknown[] | null;
+          encryptedEnvelope?: unknown;
+          mtimeMs?: number | null;
+          error?: string;
+        }>;
+        exportMarkdownDir: (
+          files: Array<{ id: string; title: string; markdown: string }>
+        ) => Promise<{ ok: boolean; count?: number; dir?: string; error?: string }>;
+        saveBackup?: (payload: {
+          fileName: string;
+          bytes: ArrayBuffer | Uint8Array;
+          maxKeep?: number;
+        }) => Promise<{ ok: boolean; fileName?: string; dir?: string; kept?: number; error?: string }>;
+        listBackups?: () => Promise<{
+          ok: boolean;
+          backups: Array<{ fileName: string; createdAt: string; sizeBytes: number }>;
+          error?: string;
+        }>;
+        loadBackup?: (fileName: string) => Promise<{ ok: boolean; bytes?: ArrayBuffer; error?: string }>;
+        saveAttachment?: (payload: {
+          fileName: string;
+          bytes: ArrayBuffer | Uint8Array;
+        }) => Promise<{ ok: boolean; vaultFileName?: string; error?: string }>;
+        loadAttachment?: (fileName: string) => Promise<{ ok: boolean; bytes?: ArrayBuffer; error?: string }>;
+        deleteAttachment?: (fileName: string) => Promise<{ ok: boolean }>;
+      };
+      onQuickCapture?: (cb: () => void) => () => void;
     };
   }
 }

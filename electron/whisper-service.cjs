@@ -152,7 +152,19 @@ function downloadWithRedirects(url, destPartPath, modelId, totalHint, sendProgre
       return;
     }
 
-    const req = https.get(url, { headers: { 'User-Agent': 'AtelierNotes-Desktop/1.0' } }, (res) => {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      reject(new Error('URL de téléchargement invalide.'));
+      return;
+    }
+    if (parsedUrl.protocol !== 'https:') {
+      reject(new Error('Seul HTTPS est autorisé pour le téléchargement des modèles Whisper.'));
+      return;
+    }
+
+    const req = https.get(parsedUrl.toString(), { headers: { 'User-Agent': 'AtelierNotes-Desktop/1.0' } }, (res) => {
       if (
         res.statusCode >= 300 &&
         res.statusCode < 400 &&
@@ -237,7 +249,7 @@ function runProcess(exe, args, onOutput) {
 
     proc.stderr.on('data', (chunk) => {
       const text = chunk.toString('utf8');
-      stderr += text;
+      stderr = (stderr + text).slice(-65_536);
       onOutput?.(text);
     });
 
@@ -374,16 +386,24 @@ function registerWhisperIpc() {
     };
 
     try {
-      await downloadWithRedirects(meta.url, partPath, modelId, meta.expectedBytes, sendProgress);
+      const dl = await downloadWithRedirects(meta.url, partPath, modelId, meta.expectedBytes, sendProgress);
       fs.renameSync(partPath, finalPath);
+      const finalBytes = dl?.receivedBytes || meta.expectedBytes;
       sendProgress({
         modelId,
-        receivedBytes: meta.expectedBytes,
-        totalBytes: meta.expectedBytes,
+        receivedBytes: finalBytes,
+        totalBytes: dl?.totalBytes || finalBytes,
         percent: 100,
         done: true,
       });
       return { ok: true, modelId, path: finalPath };
+    } catch (err) {
+      try {
+        if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+      } catch {
+        // ignore cleanup error
+      }
+      throw err;
     } finally {
       activeDownloadReq = null;
       activeDownloadModel = null;
@@ -403,6 +423,9 @@ function registerWhisperIpc() {
     const modelId = payload?.modelId;
     const meta = ALLOWED_MODELS[modelId];
     if (!meta) throw new Error(`Modèle invalide : ${String(modelId)}`);
+    if (activeDownloadModel === modelId) {
+      throw new Error('Impossible de supprimer ce modèle pendant son téléchargement.');
+    }
     const { modelsDir } = getWhisperDirs();
     const fullPath = path.join(modelsDir, meta.filename);
     if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
@@ -467,7 +490,7 @@ function registerWhisperIpc() {
     if (!ALLOWED_AUDIO_EXTS.has(ext)) {
       throw new Error(`Format audio non pris en charge : ${ext}`);
     }
-    if (!fs.existsSync(filePath)) {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
       throw new Error('Fichier audio introuvable.');
     }
 

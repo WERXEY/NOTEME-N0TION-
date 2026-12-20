@@ -29,7 +29,6 @@ export function convertTextToLatex(raw: string): string {
     [/\bsqrt\s*\(([^)]+)\)/gi, '\\sqrt{$1}'],
     [/√\s*([a-zA-Z0-9]+)/g, '\\sqrt{$1}'],
     [/\(([a-zA-Z0-9+\-*/\s]+)\)\s*\/\s*\(([a-zA-Z0-9+\-*/\s]+)\)/g, '\\frac{$1}{$2}'],
-    [/\b([a-zA-Z0-9]+)\s*\/\s*([a-zA-Z0-9]+)\b/g, '\\frac{$1}{$2}'],
     [/\^(\([^)]+\))/g, '^{$1}'],
     [/\^([a-zA-Z0-9+-]{2,})/g, '^{$1}'],
     [/²/g, '^2'],
@@ -39,6 +38,15 @@ export function convertTextToLatex(raw: string): string {
   for (const [pattern, target] of replacements) {
     s = s.replace(pattern, target);
   }
+
+  // Convertit les fractions simples (y compris \alpha/\beta) sans altérer les URLs ni les dates (DD/MM/YYYY).
+  s = s.replace(
+    /https?:\/\/\S+|\b\d{1,4}\s*\/\s*\d{1,2}\s*\/\s*\d{1,4}\b|(?<![/\w])(\\[a-zA-Z]+|[a-zA-Z0-9]+)\s*\/\s*(\\[a-zA-Z]+|[a-zA-Z0-9]+)(?![/\w])/g,
+    (match, num?: string, den?: string) => {
+      if (!num || !den) return match;
+      return `\\frac{${num}}{${den}}`;
+    }
+  );
 
   return s.replace(/\s+/g, ' ').trim();
 }

@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ClipboardList,
+  Columns2,
+  Command,
   Copy,
   Cpu,
   Download,
+  FileCode2,
+  FileText,
   FileUp,
   Globe,
   GraduationCap,
+  History,
+  LayoutTemplate,
+  ListTree,
   Lock,
+  Maximize2,
   Menu,
   Mic,
+  Minimize2,
   MoreHorizontal,
+  Printer,
   Star,
   Trash2,
   Unlock,
@@ -31,10 +41,22 @@ interface TopBarProps {
   onOpenMeetingMinutes?: () => void;
   onOpenFlashcards?: () => void;
   onOpenWebClipper?: () => void;
+  onOpenVersionHistory?: () => void;
+  onOpenCommandPalette?: () => void;
+  onToggleToc?: () => void;
+  tocOpen?: boolean;
+  onToggleSplitView?: () => void;
+  splitViewOpen?: boolean;
+  onSaveAsTemplate?: (page: Page) => void;
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
   onToggleFavorite: (pageId: string) => void;
   onUpdatePage: (pageId: string, patch: Partial<Page>) => void;
   onDuplicatePage: (pageId: string) => void;
   onExportMarkdown: (page: Page) => void;
+  onExportHtml?: (page: Page) => void;
+  onExportPdf?: (page: Page) => void;
+  onExportDocx?: (page: Page) => void;
   onDeletePage: (pageId: string) => void;
 }
 
@@ -51,10 +73,22 @@ export function TopBar({
   onOpenMeetingMinutes,
   onOpenFlashcards,
   onOpenWebClipper,
+  onOpenVersionHistory,
+  onOpenCommandPalette,
+  onToggleToc,
+  tocOpen = false,
+  onToggleSplitView,
+  splitViewOpen = false,
+  onSaveAsTemplate,
+  focusMode = false,
+  onToggleFocusMode,
   onToggleFavorite,
   onUpdatePage,
   onDuplicatePage,
   onExportMarkdown,
+  onExportHtml,
+  onExportPdf,
+  onExportDocx,
   onDeletePage,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -175,8 +209,76 @@ export function TopBar({
           <span>GPT OSS</span>
         </button>
 
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            aria-label="Ouvrir la palette de commandes (Ctrl+Shift+P)"
+            title="Palette de commandes (Ctrl+Shift+P)"
+            className="p-1.5 rounded-md hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08] text-[#37352F]/65 dark:text-white/65 shrink-0"
+          >
+            <Command className="w-4 h-4" />
+          </button>
+        )}
+
         {activeMode === 'page' && activePage && (
           <>
+            {onToggleToc && (
+              <button
+                type="button"
+                onClick={onToggleToc}
+                aria-label="Afficher ou masquer la table des matières"
+                title="Table des matières"
+                className={`p-1.5 rounded-md hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08] shrink-0 ${
+                  tocOpen ? 'text-[#2383E2] dark:text-[#58A6F5]' : 'text-[#37352F]/65 dark:text-white/65'
+                }`}
+              >
+                <ListTree className="w-4 h-4" />
+              </button>
+            )}
+
+            {onToggleSplitView && (
+              <button
+                type="button"
+                onClick={onToggleSplitView}
+                aria-label={splitViewOpen ? 'Fermer la vue scindée' : 'Ouvrir en vue scindée'}
+                title="Vue scindée (2 pages côte à côte)"
+                className={`hidden md:inline-flex p-1.5 rounded-md hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08] shrink-0 ${
+                  splitViewOpen ? 'text-[#2383E2] dark:text-[#58A6F5]' : 'text-[#37352F]/65 dark:text-white/65'
+                }`}
+              >
+                <Columns2 className="w-4 h-4" />
+              </button>
+            )}
+
+            {onToggleFocusMode && (
+              <button
+                type="button"
+                onClick={onToggleFocusMode}
+                aria-label={focusMode ? 'Quitter le mode focus' : 'Activer le mode focus'}
+                title={focusMode ? 'Quitter le mode focus' : 'Mode focus & Pomodoro'}
+                className="p-1.5 rounded-md hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08] text-[#37352F]/65 dark:text-white/65 shrink-0"
+              >
+                {focusMode ? (
+                  <Minimize2 className="w-4 h-4 text-[#2383E2] dark:text-[#58A6F5]" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
+
+            {onOpenVersionHistory && (
+              <button
+                type="button"
+                onClick={onOpenVersionHistory}
+                aria-label="Historique des versions"
+                title="Historique des versions"
+                className="p-1.5 rounded-md hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08] text-[#37352F]/65 dark:text-white/65 shrink-0"
+              >
+                <History className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onToggleFavorite(activePage.id)}
@@ -338,6 +440,20 @@ export function TopBar({
                     <span>Dupliquer</span>
                   </button>
 
+                  {onSaveAsTemplate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveAsTemplate(activePage);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+                    >
+                      <LayoutTemplate className="w-3.5 h-3.5" />
+                      <span>Enregistrer comme modèle</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -347,8 +463,50 @@ export function TopBar({
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Exporter en Markdown</span>
+                    <span>Exporter en Markdown (.md)</span>
                   </button>
+
+                  {onExportHtml && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExportHtml(activePage);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5" />
+                      <span>Exporter en HTML (.html)</span>
+                    </button>
+                  )}
+
+                  {onExportPdf && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExportPdf(activePage);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Exporter / Imprimer PDF</span>
+                    </button>
+                  )}
+
+                  {onExportDocx && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExportDocx(activePage);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Exporter en Word (.docx)</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

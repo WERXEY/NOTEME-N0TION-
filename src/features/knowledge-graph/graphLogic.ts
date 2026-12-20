@@ -49,9 +49,27 @@ export function extractWikiLinks(rawText: string): string[] {
 }
 
 function getPageRawText(page: Page): string {
-  return page.blocks
-    .map((b) => [b.content, b.toggleBody ?? ''].join(' '))
-    .join('\n');
+  const parts: string[] = [];
+  for (const b of page.blocks) {
+    if (b.content) parts.push(b.content);
+    if (b.toggleBody) parts.push(b.toggleBody);
+    if (b.tableData) {
+      parts.push(...b.tableData.headers);
+      for (const row of b.tableData.rows) {
+        parts.push(...row);
+      }
+    }
+    if (b.databaseData) {
+      parts.push(b.databaseData.title);
+      for (const row of b.databaseData.rows) {
+        if (row.title) parts.push(row.title);
+        if (row.notes) parts.push(row.notes);
+        if (row.category) parts.push(row.category);
+        if (row.assignee) parts.push(row.assignee);
+      }
+    }
+  }
+  return parts.join('\n');
 }
 
 export function getPageConnections(page: Page, allPages: Page[]): PageConnections {

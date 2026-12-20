@@ -1,12 +1,26 @@
-import { ArrowRight, CheckSquare, Cpu, FilePlus2, Settings } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowRight, Calendar, CalendarClock, CheckSquare, Cpu, FilePlus2, GraduationCap, Hash, Settings, Trash2 } from 'lucide-react';
 import type { AIConnectionInfo, AISettings, Page, TemplateDef } from '../types';
 import { TEMPLATES } from '../data/seedData';
-import { extractAllTodos, formatRelativeDate } from '../utils/workspaceLogic';
+import { WritingStatsCard, type CustomPageTemplate } from '../features/workspace-power';
+import {
+  extractAllTodos,
+  filterPagesByTag,
+  formatRelativeDate,
+  getAllWorkspaceTags,
+} from '../utils/workspaceLogic';
 
 interface HomeViewProps {
   pages: Page[];
   aiSettings: AISettings;
   aiConnection: AIConnectionInfo;
+  dueFlashcardsCount?: number;
+  customTemplates?: CustomPageTemplate[];
+  onOpenFlashcardsReview?: () => void;
+  onOpenDailyNote?: () => void;
+  onOpenUpcoming?: () => void;
+  onUseCustomTemplate?: (tpl: CustomPageTemplate) => void;
+  onDeleteCustomTemplate?: (tplId: string) => void;
   onSelectPage: (pageId: string) => void;
   onCreatePage: () => void;
   onCreateFromTemplate: (tpl: TemplateDef) => void;
@@ -19,6 +33,13 @@ export function HomeView({
   pages,
   aiSettings,
   aiConnection,
+  dueFlashcardsCount = 0,
+  customTemplates = [],
+  onOpenFlashcardsReview,
+  onOpenDailyNote,
+  onOpenUpcoming,
+  onUseCustomTemplate,
+  onDeleteCustomTemplate,
   onSelectPage,
   onCreatePage,
   onCreateFromTemplate,
@@ -26,8 +47,10 @@ export function HomeView({
   onOpenAiPanel,
   onOpenAiSettings,
 }: HomeViewProps) {
-  const recentPages = pages
-    .filter((p) => !p.isDeleted)
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const allTags = useMemo(() => getAllWorkspaceTags(pages), [pages]);
+
+  const recentPages = filterPagesByTag(pages, selectedTag)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 6);
 
@@ -54,7 +77,27 @@ export function HomeView({
               Modèle local <span className="font-mono text-xs">{aiSettings.model}</span>
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenDailyNote && (
+              <button
+                type="button"
+                onClick={onOpenDailyNote}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-[#37352F]/15 dark:border-white/15 hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06] whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Note du jour
+              </button>
+            )}
+            {onOpenUpcoming && (
+              <button
+                type="button"
+                onClick={onOpenUpcoming}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-[#37352F]/15 dark:border-white/15 hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06] whitespace-nowrap shrink-0 transition-colors"
+              >
+                <CalendarClock className="w-3.5 h-3.5" />
+                Échéances (.ics)
+              </button>
+            )}
             <button
               type="button"
               onClick={onCreatePage}
@@ -74,11 +117,73 @@ export function HomeView({
           </div>
         </section>
 
-        {/* Pages récentes */}
+        <WritingStatsCard pages={pages} />
+
+        {/* Rappel des flashcards dues */}
+        {dueFlashcardsCount > 0 && onOpenFlashcardsReview && (
+          <section className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border border-[#2383E2]/25 dark:border-[#3D98F0]/30 bg-[#F4F8FD] dark:bg-[#1C2530]">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#2383E2]/12 dark:bg-[#3D98F0]/20 flex items-center justify-center shrink-0">
+                <GraduationCap className="w-4 h-4 text-[#2383E2] dark:text-[#58A6F5]" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#37352F] dark:text-white">
+                  {dueFlashcardsCount} flashcard{dueFlashcardsCount > 1 ? 's' : ''} à réviser aujourd’hui
+                </div>
+                <div className="text-[11px] text-[#37352F]/60 dark:text-white/55">
+                  Reprenez votre session espacée locale pour consolider vos notes.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenFlashcardsReview}
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#2383E2] hover:bg-[#1A6FC4] text-white whitespace-nowrap shrink-0"
+            >
+              Réviser maintenant
+            </button>
+          </section>
+        )}
+
+        {/* Pages récentes + filtre par étiquettes */}
         <section className="space-y-4">
-          <h2 className="text-sm font-semibold text-[#37352F]/75 dark:text-white/75">
-            Consultées récemment
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#37352F]/75 dark:text-white/75">
+              Consultées récemment
+            </h2>
+            {allTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTag(null)}
+                  className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                    !selectedTag
+                      ? 'bg-[#37352F] dark:bg-white text-white dark:text-[#191919] font-medium'
+                      : 'bg-[#37352F]/[0.05] dark:bg-white/[0.06] text-[#37352F]/65 dark:text-white/60 hover:bg-[#37352F]/[0.1]'
+                  }`}
+                >
+                  Toutes
+                </button>
+                {allTags.slice(0, 8).map((item) => (
+                  <button
+                    key={item.tag}
+                    type="button"
+                    onClick={() =>
+                      setSelectedTag((prev) => (prev === item.tag ? null : item.tag))
+                    }
+                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-[11px] transition-colors ${
+                      selectedTag === item.tag
+                        ? 'bg-[#2383E2] text-white font-medium'
+                        : 'bg-[#37352F]/[0.05] dark:bg-white/[0.06] text-[#37352F]/70 dark:text-white/65 hover:bg-[#37352F]/[0.1]'
+                    }`}
+                  >
+                    <Hash className="w-2.5 h-2.5" />
+                    {item.tag}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {recentPages.map((page) => (
               <button
@@ -217,11 +322,47 @@ export function HomeView({
           </div>
         </section>
 
-        {/* Modèles prêts à l'emploi */}
+        {/* Modèles prêts à l'emploi + modèles personnels */}
         <section className="space-y-4">
           <h2 className="text-sm font-semibold text-[#37352F]/75 dark:text-white/75">
             Démarrer à partir d’un modèle
           </h2>
+          {customTemplates.length > 0 && onUseCustomTemplate && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-2">
+              {customTemplates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="group relative text-left p-4 rounded-lg border border-blue-500/25 bg-blue-50/30 dark:bg-blue-950/15 hover:border-blue-500/50 transition-colors flex flex-col justify-between gap-3"
+                >
+                  {onDeleteCustomTemplate && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomTemplate(tpl.id)}
+                      aria-label={`Supprimer le modèle ${tpl.title}`}
+                      className="absolute right-2 top-2 p-1 rounded opacity-0 group-hover:opacity-100 text-rose-500 hover:bg-rose-500/10 transition-opacity"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onUseCustomTemplate(tpl)}
+                    className="text-left flex-1"
+                  >
+                    <span className="text-2xl leading-none" aria-hidden="true">
+                      {tpl.icon}
+                    </span>
+                    <div className="mt-2.5 text-[13.5px] font-semibold text-[#37352F] dark:text-white/90 truncate">
+                      {tpl.title}
+                    </div>
+                    <p className="mt-1 text-xs text-[#37352F]/55 dark:text-white/50">
+                      Modèle perso · {tpl.blocks.length} blocs
+                    </p>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {TEMPLATES.map((tpl) => (
               <button

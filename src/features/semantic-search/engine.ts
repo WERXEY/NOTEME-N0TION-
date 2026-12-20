@@ -16,6 +16,7 @@ export interface SearchHit {
   pageTitle: string;
   pageIcon: string;
   snippet: string;
+  fullText?: string;
   score: number;
   lexicalScore: number;
   semanticScore: number;
@@ -176,7 +177,8 @@ export function rankHybridSearch(
 
     if (score < 0.08) continue;
 
-    const cleanSnippet = chunk.text.replace(`${chunk.pageTitle} — `, '').slice(0, 220);
+    const rawBody = chunk.text.replace(`${chunk.pageTitle} — `, '');
+    const cleanSnippet = rawBody.slice(0, 220);
     const existing = byPage.get(chunk.pageId);
     if (!existing || score > existing.score) {
       byPage.set(chunk.pageId, {
@@ -184,6 +186,7 @@ export function rankHybridSearch(
         pageTitle: chunk.pageTitle,
         pageIcon: chunk.pageIcon,
         snippet: cleanSnippet,
+        fullText: rawBody,
         score,
         lexicalScore,
         semanticScore,
@@ -201,7 +204,7 @@ export function buildRagPrompt(question: string, hits: SearchHit[]): string {
   const contextBlock = hits
     .map(
       (h, i) =>
-        `[Source ${i + 1} — ${h.pageTitle}]\n${h.snippet}`
+        `[Source ${i + 1} — ${h.pageTitle}]\n${h.fullText ?? h.snippet}`
     )
     .join('\n\n');
 

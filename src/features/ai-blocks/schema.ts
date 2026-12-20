@@ -28,6 +28,11 @@ export const ALL_BLOCK_TYPES: readonly BlockType[] = [
   'table',
   'database',
   'drawing',
+  'math',
+  'mermaid',
+  'image',
+  'file',
+  'synced',
 ] as const;
 
 const BLOCK_TYPE_SET = new Set<string>(ALL_BLOCK_TYPES);
@@ -46,6 +51,9 @@ export interface BlockNodeProps {
   tableData?: TableData;
   databaseData?: DatabaseData;
   drawingData?: DrawingData;
+  latex?: string;
+  mermaidCode?: string;
+  syncedGroupId?: string;
 }
 
 /**
@@ -355,6 +363,15 @@ function validateProps(
     const databaseData = validateDatabaseData(rawProps.databaseData, `${path}.databaseData`, errors);
     if (databaseData) props.databaseData = databaseData;
   }
+  if (typeof rawProps.latex === 'string' && rawProps.latex.trim()) {
+    props.latex = rawProps.latex.trim();
+  }
+  if (typeof rawProps.mermaidCode === 'string' && rawProps.mermaidCode.trim()) {
+    props.mermaidCode = rawProps.mermaidCode.trim();
+  }
+  if (typeof rawProps.syncedGroupId === 'string' && rawProps.syncedGroupId.trim()) {
+    props.syncedGroupId = rawProps.syncedGroupId.trim().slice(0, 80);
+  }
   return Object.keys(props).length > 0 ? props : undefined;
 }
 
@@ -375,10 +392,21 @@ export function validateBlockNode(
     };
   }
   const type = typeRaw as BlockType;
-  if (raw.content !== undefined && typeof raw.content !== 'string') {
+  if (
+    raw.content !== undefined &&
+    typeof raw.content !== 'string' &&
+    typeof raw.content !== 'number' &&
+    typeof raw.content !== 'boolean'
+  ) {
     errors.push(`${path}.content doit être une chaîne de caractères.`);
   }
-  const content = sanitizeTextForBlock(type, typeof raw.content === 'string' ? raw.content : '');
+  const rawContentStr =
+    typeof raw.content === 'string'
+      ? raw.content
+      : typeof raw.content === 'number' || typeof raw.content === 'boolean'
+      ? String(raw.content)
+      : '';
+  const content = sanitizeTextForBlock(type, rawContentStr);
   const props = validateProps(raw.props, `${path}.props`, errors);
 
   let children: BlockNode[] | undefined;
@@ -440,14 +468,40 @@ function parseInsertPosition(raw: unknown): BlockInsertPosition {
 }
 
 function tryParseJsonString(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return value;
+  let current: unknown = value;
+  for (let depth = 0; depth < 3; depth++) {
+    if (typeof current !== 'string') return current;
+    let trimmed = current.trim();
+    const fence = trimmed.match(/^```(?:json)?\s*([\s\S]*?)```$/i);
+    if (fence) trimmed = fence[1].trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[') && !trimmed.startsWith('"')) {
+      return current;
+    }
+    try {
+      current = JSON.parse(trimmed);
+    } catch {
+      try {
+        current = JSON.parse(trimmed.replace(/,\s*([}\]])/g, '$1'));
+      } catch {
+        return current;
+      }
+    }
   }
+  return current;
+}
+
+function normalizeToolName(rawTool: unknown): string {
+  const t = String(rawTool ?? '').trim().toLowerCase();
+  if (['insert_block', 'add_block', 'create_block', 'append_block', 'insert'].includes(t)) {
+    return 'insert_block';
+  }
+  if (['update_block', 'edit_block', 'modify_block', 'replace_block', 'update'].includes(t)) {
+    return 'update_block';
+  }
+  if (['delete_block', 'remove_block', 'delete'].includes(t)) {
+    return 'delete_block';
+  }
+  return t;
 }
 
 function describeReceivedKeys(raw: Record<string, unknown>): string {
@@ -460,7 +514,7 @@ function extractInsertBlockCandidate(raw: Record<string, unknown>): unknown {
   if (isRecord(direct)) return direct;
 
   // Variantes fréquentes des modèles locaux (ex: gpt-oss:20b) :
-  // - bloc imbriqué sous un alias (node / item / data / patch)
+  // - bloc imbriqué sous un alias (node / item / data / payload / patch)
   for (const alias of ['node', 'item', 'data', 'payload', 'patch'] as const) {
     const candidate = tryParseJsonString(raw[alias]);
     if (isRecord(candidate) && typeof candidate.type === 'string') {
@@ -472,11 +526,21 @@ function extractInsertBlockCandidate(raw: Record<string, unknown>): unknown {
   if (typeof raw.type === 'string') {
     const flat: Record<string, unknown> = {
       type: raw.type,
-      content: raw.content ?? '',
+      content: raw.content ?? raw.text ?? raw.value ?? raw.markdown ?? '',
     };
     if (raw.props !== undefined) flat.props = raw.props;
     if (raw.children !== undefined) flat.children = raw.children;
     return flat;
+  }
+
+  // - chaîne brute dans "block", "text", "markdown" ou "value"
+  for (const key of ['block', 'text', 'markdown', 'value'] as const) {
+    if (typeof raw[key] === 'string' && raw[key].trim()) {
+      return {
+        type: typeof raw.blockType === 'string' ? raw.blockType : 'paragraph',
+        content: raw[key],
+      };
+    }
   }
 
   return direct;
@@ -486,7 +550,7 @@ export function validateToolCall(raw: unknown, path = 'action'): ValidationResul
   if (!isRecord(raw)) {
     return { ok: false, errors: [`${path} doit être un objet JSON.`] };
   }
-  const tool = raw.tool;
+  const tool = normalizeToolName(raw.tool);
   if (tool === 'insert_block') {
     const candidate = extractInsertBlockCandidate(raw);
     const blockRes = validateBlockNode(candidate, `${path}.block`);
@@ -578,22 +642,30 @@ export function validateAiBlockResponse(raw: unknown): ValidationResult<AIBlockR
 
   const actions: BlockToolCall[] = [];
   raw.actions.forEach((item, idx) => {
-    // Supporte le cas où le modèle regroupe plusieurs blocs dans { tool: 'insert_block', blocks: [...] }
-    if (isRecord(item) && item.tool === 'insert_block' && !item.block && Array.isArray(item.blocks)) {
-      const basePos = parseInsertPosition(item.position);
-      item.blocks.forEach((subBlock, subIdx) => {
-        const res = validateToolCall(
-          {
-            tool: 'insert_block',
-            block: subBlock,
-            position: basePos,
-          },
-          `actions[${idx}].blocks[${subIdx}]`
-        );
-        if (res.ok) actions.push(res.value);
-        else errors.push(...res.errors);
-      });
-      return;
+    // Supporte le cas où le modèle regroupe plusieurs blocs dans { tool: 'insert_block', blocks: [...] } ou block: [...]
+    if (isRecord(item) && normalizeToolName(item.tool) === 'insert_block') {
+      const parsedBlockField = tryParseJsonString(item.block);
+      const list = Array.isArray(item.blocks)
+        ? item.blocks
+        : Array.isArray(parsedBlockField)
+        ? parsedBlockField
+        : null;
+      if (list) {
+        const basePos = parseInsertPosition(item.position);
+        list.forEach((subBlock, subIdx) => {
+          const res = validateToolCall(
+            {
+              tool: 'insert_block',
+              block: subBlock,
+              position: basePos,
+            },
+            `actions[${idx}].blocks[${subIdx}]`
+          );
+          if (res.ok) actions.push(res.value);
+          else errors.push(...res.errors);
+        });
+        return;
+      }
     }
 
     const res = validateToolCall(item, `actions[${idx}]`);
@@ -656,6 +728,16 @@ export function blockNodeToBlocks(node: BlockNode): Block[] {
       ...(node.content ? { title: node.content } : {}),
     };
   }
+  if (node.type === 'math') {
+    base.latex = node.props?.latex ?? (node.content || 'E = mc^2');
+  }
+  if (node.type === 'mermaid') {
+    base.mermaidCode =
+      node.props?.mermaidCode ?? (node.content || 'flowchart TD\n  A[Début] --> B[Fin]');
+  }
+  if (node.type === 'synced') {
+    base.syncedGroupId = node.props?.syncedGroupId ?? createId('sync');
+  }
 
   const out: Block[] = [base];
   if (node.type !== 'toggle' && node.children && node.children.length > 0) {
@@ -677,6 +759,9 @@ export function blockToBlockNode(block: Block): BlockNode {
   if (block.tableData) props.tableData = block.tableData;
   if (block.databaseData) props.databaseData = block.databaseData;
   if (block.drawingData) props.drawingData = block.drawingData;
+  if (block.latex !== undefined) props.latex = block.latex;
+  if (block.mermaidCode !== undefined) props.mermaidCode = block.mermaidCode;
+  if (block.syncedGroupId !== undefined) props.syncedGroupId = block.syncedGroupId;
 
   return {
     type: block.type,
@@ -700,6 +785,12 @@ export function pageToBlockContext(page: Page, maxChars = 7500): string {
       preview = `[Base "${b.databaseData.title}" (${b.databaseData.rows.length} entrées)]`;
     } else if (b.type === 'drawing' && b.drawingData) {
       preview = `[Zone de dessin "${b.drawingData.title || 'Dessin'}" (${b.drawingData.strokes.length} traits)]`;
+    } else if (b.type === 'math') {
+      preview = `[Équation LaTeX : ${(b.latex || b.content || '').slice(0, 120)}]`;
+    } else if (b.type === 'mermaid') {
+      preview = `[Diagramme Mermaid : ${(b.mermaidCode || b.content || '').slice(0, 120)}]`;
+    } else if (b.type === 'image' || b.type === 'file') {
+      preview = `[${b.type === 'image' ? 'Image' : 'Pièce jointe'} : ${b.attachment?.name || b.content || 'fichier'}]`;
     } else if (b.type === 'todo') {
       preview = `[${b.checked ? 'x' : ' '}] ${stripHtml(b.content)}`;
     } else if (b.type === 'code') {
@@ -728,4 +819,9 @@ export const BLOCK_TYPE_LABELS: Record<BlockType, string> = {
   table: 'Tableau',
   database: 'Base de données',
   drawing: 'Zone de dessin',
+  math: 'Équation LaTeX',
+  mermaid: 'Diagramme Mermaid',
+  image: 'Image locale',
+  file: 'Pièce jointe',
+  synced: 'Bloc synchronisé',
 };

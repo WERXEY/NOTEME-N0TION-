@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardList, Cpu, FileText, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ClipboardList, Cpu, FileText, Sparkles, Users, X } from 'lucide-react';
 import type { AISettings, Block, Page } from '../../types';
 import { describeLocalError } from '../../utils/localAi';
 import { pageToPlainText } from '../../utils/workspaceLogic';
@@ -9,7 +9,12 @@ import {
   type AIBlockResponse,
 } from '../ai-blocks';
 import { applyTaskModel, resolveTaskModel } from '../model-routing';
-import { extractMeetingMinutesLocally, meetingMinutesToBlocks } from './logic';
+import {
+  applySpeakerRenames,
+  detectSpeakers,
+  extractMeetingMinutesLocally,
+  meetingMinutesToBlocks,
+} from './logic';
 
 interface MeetingMinutesModalProps {
   isOpen: boolean;
@@ -35,7 +40,9 @@ export function MeetingMinutesModal({
   const [title, setTitle] = useState('Compte rendu de réunion');
   const [participants, setParticipants] = useState('');
   const [transcript, setTranscript] = useState(initialTranscript);
+  const [speakerRenames, setSpeakerRenames] = useState<Record<string, string>>({});
   const [destination, setDestination] = useState<'new_page' | 'active_page'>('new_page');
+  const detectedSpeakers = useMemo(() => detectSpeakers(transcript), [transcript]);
 
   const [aiPreview, setAiPreview] = useState<{
     status: 'loading' | 'done' | 'error';
@@ -83,7 +90,11 @@ export function MeetingMinutesModal({
 
   const handleLocalExtract = () => {
     if (!transcript.trim()) return;
-    const parsed = extractMeetingMinutesLocally(transcript, title.trim() || 'Compte rendu');
+    const parsed = extractMeetingMinutesLocally(
+      transcript,
+      title.trim() || 'Compte rendu',
+      speakerRenames
+    );
     commitBlocks(
       meetingMinutesToBlocks(parsed, {
         date: new Date().toLocaleDateString('fr-FR'),
@@ -124,23 +135,27 @@ export function MeetingMinutesModal({
       response: null,
     });
 
+    const routed = applyTaskModel(aiSettings, 'meeting');
+    const preparedTranscript = applySpeakerRenames(transcript.trim(), speakerRenames);
+    const effectiveParticipants =
+      participants.trim() ||
+      detectedSpeakers.map((s) => (speakerRenames[s] || s).trim()).join(', ');
     try {
-      const routed = applyTaskModel(aiSettings, 'meeting');
       const res = await runStructuredAiBlocks({
         settings: routed,
         page: { ...targetPage, blocks: [] },
         instruction: `À partir de cette transcription ou prise de notes de réunion${
-          participants.trim() ? ` (participants : ${participants.trim()})` : ''
+          effectiveParticipants ? ` (participants : ${effectiveParticipants})` : ''
         }, génère un compte rendu complet structuré en blocs Atelier Notes :
 - Un encadré (callout) avec la date (${new Date().toLocaleDateString('fr-FR')}) et les participants
 - Un titre h2 "Résumé" suivi de 2 à 4 phrases concises
-- Un titre h2 "Décisions" suivi de puces (bullet)
+- Un titre h2 "Décisions" suivi de puces (bullet) en conservant le nom des locuteurs si pertinent
 - Un titre h2 "Actions & tâches" suivi de cases à cocher (todo) précisant qui fait quoi si mentionné
 - Un titre h2 "Questions ouvertes" si pertinent
 
 Texte source :
 """
-${transcript.trim()}
+${preparedTranscript}
 """`,
         signal: controller.signal,
         onProgress: (p) => {
@@ -176,7 +191,7 @@ ${transcript.trim()}
         return;
       }
       setAiPreview((prev) =>
-        prev ? { ...prev, status: 'error', error: describeLocalError(err, aiSettings) } : null
+        prev ? { ...prev, status: 'error', error: describeLocalError(err, routed) } : null
       );
     }
   };
@@ -267,10 +282,39 @@ ${transcript.trim()}
               rows={7}
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
-              placeholder="Collez ici une transcription Whisper ou vos notes de réunion… (ex. « Nous avons décidé de livrer la v1 vendredi. Il faut préparer les tests Windows. Question : qui valide le logo ? »)"
+              placeholder="Collez ici une transcription Whisper ou vos notes de réunion… (ex. « Locuteur 1 : Nous avons décidé de livrer vendredi. »)"
               className="w-full p-3 rounded-lg bg-[#F7F7F5] dark:bg-[#252525] border border-[#37352F]/12 dark:border-white/12 text-xs leading-relaxed text-[#37352F] dark:text-white/90 focus:outline-none focus:border-[#2383E2] resize-y"
             />
           </div>
+
+          {detectedSpeakers.length > 0 && (
+            <div className="p-3 rounded-lg border border-[#37352F]/10 dark:border-white/10 bg-[#FAFAF9] dark:bg-[#242424] space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#37352F]/70 dark:text-white/70">
+                <Users className="w-3.5 h-3.5 text-[#2383E2] dark:text-[#58A6F5]" />
+                <span>Locuteurs détectés ({detectedSpeakers.length}) — renommez-les si besoin :</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {detectedSpeakers.map((spk) => (
+                  <div key={spk} className="flex items-center gap-1.5 text-xs">
+                    <span className="px-2 py-1 rounded bg-[#37352F]/[0.06] dark:bg-white/[0.08] text-[#37352F]/75 dark:text-white/75 truncate max-w-[115px] shrink-0">
+                      {spk}
+                    </span>
+                    <span className="text-[#37352F]/40">→</span>
+                    <input
+                      type="text"
+                      value={speakerRenames[spk] ?? ''}
+                      onChange={(e) =>
+                        setSpeakerRenames((prev) => ({ ...prev, [spk]: e.target.value }))
+                      }
+                      placeholder={spk}
+                      aria-label={`Renommer ${spk}`}
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-white dark:bg-[#1C1C1C] border border-[#37352F]/12 dark:border-white/12 text-[#37352F] dark:text-white text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {aiPreview && (
             <AiBlocksPreview

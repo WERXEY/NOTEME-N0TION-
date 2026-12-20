@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, protocol, session, shell, net } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, protocol, session, shell, net } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const { registerWhisperIpc } = require('./whisper-service.cjs');
+const { registerVaultIpc } = require('./vault-service.cjs');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const APP_ORIGIN = 'app://atelier-notes';
@@ -52,7 +53,12 @@ function isLocalAiUrl(rawUrl) {
 }
 
 function resolveDistFile(pathname) {
-  const decoded = decodeURIComponent(pathname || '/');
+  let decoded = '/';
+  try {
+    decoded = decodeURIComponent(pathname || '/');
+  } catch {
+    return path.join(DIST_DIR, 'index.html');
+  }
   const relative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
   const resolved = path.resolve(DIST_DIR, relative);
 
@@ -66,6 +72,66 @@ function resolveDistFile(pathname) {
   }
 
   return path.join(DIST_DIR, 'index.html');
+}
+
+function isDisallowedClipHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::'
+  ) {
+    return true;
+  }
+  // IPv4 loopback, private RFC1918, link-local / cloud metadata, CGNAT
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  // IPv6 unique local / link-local / mapped IPv4 loopback
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:') || host.startsWith('::ffff:')) {
+    return true;
+  }
+  return false;
+}
+
+async function readResponseTextCapped(res, maxBytes = 2_000_000) {
+  if (!res.body) {
+    const text = await res.text();
+    return text.length > maxBytes ? text.slice(0, maxBytes) : text;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let total = 0;
+  let out = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        const remaining = Math.max(0, value.byteLength - (total - maxBytes));
+        if (remaining > 0) {
+          out += decoder.decode(value.subarray(0, remaining), { stream: false });
+        }
+        await reader.cancel();
+        break;
+      }
+      out += decoder.decode(value, { stream: true });
+    }
+    out += decoder.decode();
+    return out;
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function createWindow() {
@@ -107,20 +173,38 @@ function createWindow() {
 
 app.whenReady().then(() => {
   registerWhisperIpc();
+  registerVaultIpc();
   ipcMain.handle('webclip:fetch-url', async (_event, payload) => {
     try {
-      const rawUrl = typeof payload?.url === 'string' ? payload.url.trim() : '';
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { ok: false, error: 'Seules les URL http:// et https:// sont autorisées.' };
-      }
+      let currentUrl = typeof payload?.url === 'string' ? payload.url.trim() : '';
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
       try {
-        const res = await fetch(parsed.toString(), {
-          signal: controller.signal,
-          headers: { 'User-Agent': 'AtelierNotes-WebClipper/1.0' },
-        });
+        let res = null;
+        for (let hop = 0; hop < 5; hop++) {
+          const parsed = new URL(currentUrl);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return { ok: false, error: 'Seules les URL http:// et https:// sont autorisées.' };
+          }
+          if (isDisallowedClipHost(parsed.hostname)) {
+            return { ok: false, error: 'Les adresses locales ou privées ne sont pas autorisées pour le clip web.' };
+          }
+          res = await fetch(parsed.toString(), {
+            signal: controller.signal,
+            redirect: 'manual',
+            headers: { 'User-Agent': 'AtelierNotes-WebClipper/1.0' },
+          });
+          if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers.get('location');
+            if (!loc) return { ok: false, error: `Redirection invalide (HTTP ${res.status}).` };
+            currentUrl = new URL(loc, parsed).toString();
+            continue;
+          }
+          break;
+        }
+        if (!res) {
+          return { ok: false, error: 'Trop de redirections.' };
+        }
         if (!res.ok) {
           return { ok: false, error: `HTTP ${res.status}` };
         }
@@ -133,9 +217,8 @@ app.whenReady().then(() => {
         ) {
           return { ok: false, error: 'Format non pris en charge (attendu HTML ou texte).' };
         }
-        const text = await res.text();
-        const capped = text.length > 2_000_000 ? text.slice(0, 2_000_000) : text;
-        return { ok: true, html: capped };
+        const html = await readResponseTextCapped(res, 2_000_000);
+        return { ok: true, html };
       } finally {
         clearTimeout(timeout);
       }
@@ -178,9 +261,35 @@ app.whenReady().then(() => {
 
   createWindow();
 
+  try {
+    globalShortcut.register('CommandOrControl+Shift+Space', () => {
+      let win = BrowserWindow.getAllWindows()[0];
+      if (!win) {
+        createWindow();
+        win = BrowserWindow.getAllWindows()[0];
+      }
+      if (win) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+        win.webContents.send('quick-capture:open');
+      }
+    });
+  } catch {
+    // Raccourci global déjà utilisé par le système
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('will-quit', () => {
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+    // ignore
+  }
 });
 
 app.on('window-all-closed', () => {

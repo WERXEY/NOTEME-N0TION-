@@ -41,6 +41,7 @@ export function useLiveMicTranscription({
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const gainRef = useRef<GainNode | null>(null);
   const timerRef = useRef<number | null>(null);
   const statusRef = useRef<MicStatus>('idle');
   const modelRef = useRef(modelId);
@@ -92,6 +93,7 @@ export function useLiveMicTranscription({
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Erreur lors de la transcription du segment.');
+        statusRef.current = 'error';
         setStatus('error');
         queueRef.current = [];
         break;
@@ -129,6 +131,8 @@ export function useLiveMicTranscription({
     }
     processorRef.current?.disconnect();
     processorRef.current = null;
+    gainRef.current?.disconnect();
+    gainRef.current = null;
     if (ctxRef.current) {
       void ctxRef.current.close();
       ctxRef.current = null;
@@ -147,6 +151,7 @@ export function useLiveMicTranscription({
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('Votre environnement ne permet pas l’accès au microphone.');
+      statusRef.current = 'error';
       setStatus('error');
       return;
     }
@@ -154,6 +159,7 @@ export function useLiveMicTranscription({
       setError(
         'Le moteur Whisper local s’exécute dans la version bureau (.exe). Installez ou lancez Atelier Notes Desktop pour transcrire en direct.'
       );
+      statusRef.current = 'error';
       setStatus('error');
       return;
     }
@@ -180,6 +186,7 @@ export function useLiveMicTranscription({
       speechSamplesCountRef.current = 0;
       lastVoiceAtRef.current = 0;
       setElapsedSeconds(0);
+      statusRef.current = 'recording';
       setStatus('recording');
 
       processor.onaudioprocess = (ev) => {
@@ -215,8 +222,13 @@ export function useLiveMicTranscription({
         }
       };
 
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+      gainRef.current = silentGain;
+
       source.connect(processor);
-      processor.connect(ctx.destination);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
 
       timerRef.current = window.setInterval(() => {
         if (statusRef.current === 'recording') {
@@ -226,6 +238,7 @@ export function useLiveMicTranscription({
     } catch (err) {
       releaseAudio();
       setError(describeMicError(err));
+      statusRef.current = 'error';
       setStatus('error');
     }
   }, [flushSpeechBuffer, releaseAudio]);
@@ -245,15 +258,15 @@ export function useLiveMicTranscription({
     const rate = ctxRef.current?.sampleRate ?? 16000;
     flushSpeechBuffer(rate);
     releaseAudio();
-    if (queueRef.current.length > 0 || workerBusyRef.current) {
-      setStatus('processing');
-    } else {
-      setStatus('idle');
-    }
+    const nextStatus: MicStatus =
+      queueRef.current.length > 0 || workerBusyRef.current ? 'processing' : 'idle';
+    statusRef.current = nextStatus;
+    setStatus(nextStatus);
   }, [flushSpeechBuffer, releaseAudio]);
 
   useEffect(() => {
     return () => {
+      queueRef.current = [];
       releaseAudio();
     };
   }, [releaseAudio]);

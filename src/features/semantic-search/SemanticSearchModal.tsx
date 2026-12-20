@@ -67,11 +67,19 @@ export function SemanticSearchModal({
   const [chatBusy, setChatBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  const activePageIds = useMemo(
+    () => new Set(pages.filter((p) => !p.isDeleted).map((p) => p.id)),
+    [pages]
+  );
   const liveFallbackChunks = useMemo(() => chunkPagesForIndex(pages), [pages]);
-  const activeChunks = chunks.length > 0 ? chunks : liveFallbackChunks;
+  const validIndexedChunks = useMemo(
+    () => chunks.filter((c) => activePageIds.has(c.pageId)),
+    [chunks, activePageIds]
+  );
+  const activeChunks = validIndexedChunks.length > 0 ? validIndexedChunks : liveFallbackChunks;
   const embeddedCount = useMemo(
-    () => chunks.filter((c) => Array.isArray(c.embedding) && c.embedding.length > 0).length,
-    [chunks]
+    () => validIndexedChunks.filter((c) => Array.isArray(c.embedding) && c.embedding.length > 0).length,
+    [validIndexedChunks]
   );
 
   const handleClose = useCallback(() => {

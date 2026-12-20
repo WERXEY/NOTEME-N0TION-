@@ -1,5 +1,6 @@
 import type { Block } from '../../types';
 import { createId, stripHtml } from '../../utils/workspaceLogic';
+import { createDefaultDrawingData } from '../drawing-block/drawingTypes';
 import {
   BLOCK_TYPE_LABELS,
   blockNodeToBlocks,
@@ -132,7 +133,47 @@ export function applyToolCalls(
         ...(call.patch.props?.databaseData !== undefined
           ? { databaseData: call.patch.props.databaseData }
           : {}),
+        ...(call.patch.props?.drawingData !== undefined
+          ? { drawingData: call.patch.props.drawingData }
+          : {}),
+        ...(call.patch.props?.latex !== undefined ? { latex: call.patch.props.latex } : {}),
+        ...(call.patch.props?.mermaidCode !== undefined
+          ? { mermaidCode: call.patch.props.mermaidCode }
+          : {}),
+        ...(call.patch.props?.syncedGroupId !== undefined
+          ? { syncedGroupId: call.patch.props.syncedGroupId }
+          : {}),
       };
+      if (updated.type === 'todo' && updated.checked === undefined) updated.checked = false;
+      if (updated.type === 'toggle' && updated.isOpen === undefined) updated.isOpen = true;
+      if (updated.type === 'callout') {
+        updated.calloutIcon ??= '💡';
+        updated.calloutTone ??= 'neutral';
+      }
+      if (updated.type === 'code' && !updated.language) updated.language = 'plaintext';
+      if (updated.type === 'divider') updated.content = '';
+      if (updated.type === 'table' && !updated.tableData) {
+        updated.tableData = { headers: ['Colonne 1', 'Colonne 2'], rows: [['', '']] };
+      }
+      if (updated.type === 'database' && !updated.databaseData) {
+        updated.databaseData = {
+          title: stripHtml(updated.content) || 'Nouvelle base',
+          viewMode: 'table',
+          rows: [],
+        };
+      }
+      if (updated.type === 'drawing' && !updated.drawingData) {
+        updated.drawingData = createDefaultDrawingData();
+      }
+      if (updated.type === 'math' && !updated.latex) {
+        updated.latex = updated.content || 'E = mc^2';
+      }
+      if (updated.type === 'mermaid' && !updated.mermaidCode) {
+        updated.mermaidCode = updated.content || 'flowchart TD\n  A[Début] --> B[Fin]';
+      }
+      if (updated.type === 'synced' && !updated.syncedGroupId) {
+        updated.syncedGroupId = createId('sync');
+      }
       nextBlocks[idx] = updated;
       updatedCount++;
 

@@ -9,7 +9,7 @@ import {
 import { buildBlocksSystemPrompt, buildStructuredActionPrompt } from './systemPrompt';
 
 /**
- * Extrait un objet JSON équilibré depuis une réponse brute du modèle local,
+ * Extrait un objet ou tableau JSON équilibré depuis une réponse brute du modèle local,
  * même entourée de texte ou de balises ```json ... ```.
  */
 export function extractJsonObject(raw: string): string | null {
@@ -19,7 +19,18 @@ export function extractJsonObject(raw: string): string | null {
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
 
-  const start = candidate.indexOf('{');
+  const objStart = candidate.indexOf('{');
+  const arrStart = candidate.indexOf('[');
+  let start = -1;
+  let openChar = '{';
+  let closeChar = '}';
+  if (objStart !== -1 && (arrStart === -1 || objStart < arrStart)) {
+    start = objStart;
+  } else if (arrStart !== -1) {
+    start = arrStart;
+    openChar = '[';
+    closeChar = ']';
+  }
   if (start === -1) return null;
 
   let depth = 0;
@@ -41,8 +52,8 @@ export function extractJsonObject(raw: string): string | null {
       continue;
     }
     if (inString) continue;
-    if (ch === '{') depth++;
-    else if (ch === '}') {
+    if (ch === openChar) depth++;
+    else if (ch === closeChar) {
       depth--;
       if (depth === 0) {
         return candidate.slice(start, i + 1);
@@ -51,6 +62,16 @@ export function extractJsonObject(raw: string): string | null {
   }
 
   return null;
+}
+
+function parseJsonLenient(slice: string): unknown {
+  try {
+    return JSON.parse(slice);
+  } catch {
+    // Corrige les virgules traînantes fréquentes produites par les modèles locaux
+    const cleaned = slice.replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(cleaned);
+  }
 }
 
 export interface StructuredRunProgress {
@@ -193,7 +214,10 @@ export async function runStructuredAiBlocks(params: {
     } else {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(jsonSlice);
+        const rawParsed = parseJsonLenient(jsonSlice);
+        parsed = Array.isArray(rawParsed)
+          ? { summary: 'Modifications proposées par l’IA locale', actions: rawParsed }
+          : rawParsed;
         const validation = validateAiBlockResponse(parsed);
         if (validation.ok) {
           return {

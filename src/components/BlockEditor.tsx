@@ -9,9 +9,11 @@ import {
   Copy,
   Cpu,
   GripVertical,
+  Hash,
   Image as ImageIcon,
   Italic,
   Link as LinkIcon,
+  Link2,
   Plus,
   RotateCcw,
   Smile,
@@ -37,7 +39,9 @@ import {
   createId,
   detectMarkdownShortcut,
   escapeHtml,
+  extractTagsFromPage,
   filterSlashCommands,
+  normalizeTag,
   pageToPlainText,
   parseSimpleMarkdownToBlocks,
   sanitizeInlineHtml,
@@ -55,7 +59,13 @@ import {
   type DrawingData,
 } from '../features/drawing-block';
 import { BacklinksPanel } from '../features/knowledge-graph';
-import { applyTaskModel } from '../features/model-routing';
+import { applyTaskModel, resolveTaskModel } from '../features/model-routing';
+import { AttachmentBlock } from '../features/attachments';
+import { MathBlock, MermaidBlock } from '../features/rich-blocks';
+import {
+  computeHiddenBlockIds,
+  indexAllDatabaseRows,
+} from '../features/workspace-power';
 import { DatabaseBlock } from './DatabaseBlock';
 import { SLASH_COMMANDS, SlashMenu } from './SlashMenu';
 
@@ -75,6 +85,11 @@ const BLOCK_PLACEHOLDERS: Record<BlockType, string> = {
   table: '',
   database: '',
   drawing: '',
+  math: '',
+  mermaid: '',
+  image: '',
+  file: '',
+  synced: 'Contenu synchronisé entre toutes les pages liées…',
 };
 
 const CODE_LANGUAGES = ['bash', 'typescript', 'javascript', 'python', 'json', 'sql', 'markdown', 'plaintext'];
@@ -109,10 +124,11 @@ function RichTextField({
     return () => registerRef(id, null);
   }, [id, registerRef]);
 
-  // Synchronise uniquement lorsque la valeur externe change réellement
+  // Synchronise uniquement lorsque la valeur externe change réellement (sans écraser le curseur pendant la saisie)
   useEffect(() => {
     const el = elRef.current;
     if (!el) return;
+    if (document.activeElement === el) return;
     const safe = sanitizeInlineHtml(value);
     if (el.innerHTML !== safe) {
       el.innerHTML = safe;
@@ -129,6 +145,15 @@ function RichTextField({
       data-placeholder={placeholder}
       onFocus={onFocus}
       onKeyDown={onKeyDown}
+      onPaste={(e) => {
+        if (disabled) return;
+        const htmlData = e.clipboardData.getData('text/html');
+        if (htmlData) {
+          e.preventDefault();
+          const cleaned = sanitizeInlineHtml(htmlData);
+          document.execCommand('insertHTML', false, cleaned);
+        }
+      }}
       onInput={(e) => {
         const target = e.currentTarget;
         onInput(target.innerHTML, target.textContent ?? '');
@@ -179,6 +204,9 @@ interface BlockEditorProps {
   onOpenGraph?: () => void;
   onOpenSemanticSearch?: () => void;
   onRecognizeHandwriting?: (blockId: string, data: DrawingData) => void;
+  onBeforeAiApply?: () => void;
+  onSyncedBlockChange?: (syncedGroupId: string, content: string) => void;
+  isDark?: boolean;
   onAskAiWithPrompt: (prompt: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -199,10 +227,27 @@ export function BlockEditor({
   onOpenGraph,
   onOpenSemanticSearch,
   onRecognizeHandwriting,
+  onBeforeAiApply,
+  onSyncedBlockChange,
+  isDark = false,
   onAskAiWithPrompt,
   onNotify,
 }: BlockEditorProps) {
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
+  const allDatabaseRows = useMemo(() => indexAllDatabaseRows(allPages), [allPages]);
+  const hiddenBlockIds = useMemo(
+    () => computeHiddenBlockIds(page.blocks, page.foldedHeadingIds ?? []),
+    [page.blocks, page.foldedHeadingIds]
+  );
+  const toggleHeadingFold = useCallback(
+    (headingId: string) => {
+      const current = new Set(page.foldedHeadingIds ?? []);
+      if (current.has(headingId)) current.delete(headingId);
+      else current.add(headingId);
+      onUpdatePage(page.id, { foldedHeadingIds: Array.from(current) });
+    },
+    [onUpdatePage, page.foldedHeadingIds, page.id]
+  );
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
@@ -221,6 +266,18 @@ export function BlockEditor({
     position: { top: number; left: number };
   } | null>(null);
 
+  // Menu autocomplétion [[Page]]
+  const [wikiState, setWikiState] = useState<{
+    open: boolean;
+    blockId: string;
+    query: string;
+    activeIndex: number;
+    position: { top: number; left: number };
+  } | null>(null);
+
+  // Saisie d'étiquettes explicites
+  const [tagDraft, setTagDraft] = useState('');
+
   // Barre de formatage flottante + IA sur sélection
   const [selectionBar, setSelectionBar] = useState<{
     top: number;
@@ -228,7 +285,10 @@ export function BlockEditor({
     text: string;
     blockId: string;
     showAiMenu: boolean;
+    showLinkInput?: boolean;
   } | null>(null);
+  const [linkDraftUrl, setLinkDraftUrl] = useState('');
+  const savedRangeRef = useRef<Range | null>(null);
 
   // Aperçu IA en ligne & aperçu structuré (outils de blocs)
   const [inlineAi, setInlineAi] = useState<InlineAiState | null>(null);
@@ -250,6 +310,8 @@ export function BlockEditor({
   // Réinitialiser les popovers lors d'un changement de page
   useEffect(() => {
     setSlashState(null);
+    setWikiState(null);
+    setTagDraft('');
     setSelectionBar(null);
     setBlockMenuId(null);
     setCoverPickerOpen(false);
@@ -261,7 +323,9 @@ export function BlockEditor({
     const handleSelection = () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-        setSelectionBar((prev) => (prev?.showAiMenu ? prev : null));
+        setSelectionBar((prev) =>
+          prev?.showAiMenu || prev?.showLinkInput ? prev : null
+        );
         return;
       }
       const text = sel.toString().trim();
@@ -367,6 +431,16 @@ export function BlockEditor({
     if (type === 'drawing') {
       base.drawingData = createDefaultDrawingData();
     }
+    if (type === 'math') {
+      base.latex = content || 'E = mc^2';
+    }
+    if (type === 'mermaid') {
+      base.mermaidCode =
+        content || 'flowchart TD\n  A[Idée] --> B[Action]\n  B --> C[Résultat]';
+    }
+    if (type === 'synced') {
+      base.syncedGroupId = createId('sync');
+    }
     return base;
   };
 
@@ -382,7 +456,16 @@ export function BlockEditor({
         else next.splice(idx + 1, 0, newBlock);
       }
       updateBlocks(next);
-      if (type !== 'divider' && type !== 'table' && type !== 'database' && type !== 'drawing') {
+      if (
+        type !== 'divider' &&
+        type !== 'table' &&
+        type !== 'database' &&
+        type !== 'drawing' &&
+        type !== 'math' &&
+        type !== 'mermaid' &&
+        type !== 'image' &&
+        type !== 'file'
+      ) {
         focusBlock(newBlock.id, false);
       }
       return newBlock.id;
@@ -488,8 +571,8 @@ export function BlockEditor({
           response: null,
         });
 
+        const routedSettings = applyTaskModel(aiSettings, 'structured');
         try {
-          const routedSettings = applyTaskModel(aiSettings, 'structured');
           const result = await runStructuredAiBlocks({
             settings: routedSettings,
             page,
@@ -534,7 +617,7 @@ export function BlockEditor({
               ? {
                   ...prev,
                   status: 'error',
-                  error: describeLocalError(err, aiSettings),
+                  error: describeLocalError(err, routedSettings),
                 }
               : null
           );
@@ -555,9 +638,9 @@ export function BlockEditor({
       const context = pageToPlainText(page).slice(0, 6000);
       const userPrompt = def.buildPrompt(targetText, context);
 
+      const taskKey = actionId === 'summarize' ? 'summary' : 'writing';
+      const routedSettings = applyTaskModel(aiSettings, taskKey);
       try {
-        const taskKey = actionId === 'summarize' ? 'summary' : 'writing';
-        const routedSettings = applyTaskModel(aiSettings, taskKey);
         const finalText = await streamLocalChat({
           settings: routedSettings,
           messages: [
@@ -587,7 +670,7 @@ export function BlockEditor({
             ? {
                 ...prev,
                 status: 'error',
-                error: describeLocalError(err, aiSettings),
+                error: describeLocalError(err, routedSettings),
               }
             : null
         );
@@ -690,7 +773,11 @@ export function BlockEditor({
           nextType === 'table' ||
           nextType === 'database' ||
           nextType === 'divider' ||
-          nextType === 'drawing'
+          nextType === 'drawing' ||
+          nextType === 'math' ||
+          nextType === 'mermaid' ||
+          nextType === 'image' ||
+          nextType === 'file'
         ) {
           const updated = buildNewBlock(nextType);
           updated.id = targetId;
@@ -719,7 +806,7 @@ export function BlockEditor({
         }
         if (nextType === 'code') patch.language = 'bash';
         updateBlock(targetId, patch);
-        if (el) el.innerHTML = cleaned;
+        if (el) el.textContent = cleaned;
         focusBlock(targetId, true);
       }
     },
@@ -745,7 +832,88 @@ export function BlockEditor({
     [slashState]
   );
 
+  const wikiMatches = useMemo(() => {
+    if (!wikiState?.open) return [];
+    const q = wikiState.query.trim().toLowerCase();
+    return allPages
+      .filter((p) => !p.isDeleted && p.id !== page.id)
+      .filter((p) => !q || (p.title || 'Sans titre').toLowerCase().includes(q))
+      .slice(0, 7);
+  }, [wikiState, allPages, page.id]);
+
+  const wikiShowCreate = Boolean(
+    wikiState?.open &&
+      wikiState.query.trim().length > 0 &&
+      !allPages.some(
+        (p) => !p.isDeleted && (p.title || '').trim().toLowerCase() === wikiState.query.trim().toLowerCase()
+      )
+  );
+
+  const handleInsertWikiLink = useCallback(
+    (targetTitle: string, createIfMissing = false) => {
+      if (!wikiState) return;
+      const el = fieldRefs.current[wikiState.blockId];
+      const cleanTitle = targetTitle.trim();
+      if (!cleanTitle) {
+        setWikiState(null);
+        return;
+      }
+      if (el) {
+        const currentText = el.textContent ?? '';
+        const replaced = currentText.replace(/\[\[[^\]\n]*$/, `[[${cleanTitle}]] `);
+        const safeHtml = escapeHtml(replaced);
+        el.innerHTML = safeHtml;
+        updateBlock(wikiState.blockId, { content: safeHtml });
+        // Placer le curseur à la fin
+        const range = document.createRange();
+        const sel = window.getSelection();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+      setWikiState(null);
+      if (createIfMissing) {
+        onCreatePageWithTitle(cleanTitle);
+      }
+    },
+    [wikiState, updateBlock, onCreatePageWithTitle]
+  );
+
   const handleBlockKeyDown = (e: KeyboardEvent<HTMLDivElement>, block: Block, idx: number) => {
+    if (wikiState?.open && wikiState.blockId === block.id) {
+      const totalItems = wikiMatches.length + (wikiShowCreate ? 1 : 0);
+      if (e.key === 'ArrowDown' && totalItems > 0) {
+        e.preventDefault();
+        setWikiState((prev) =>
+          prev ? { ...prev, activeIndex: Math.min(totalItems - 1, prev.activeIndex + 1) } : null
+        );
+        return;
+      }
+      if (e.key === 'ArrowUp' && totalItems > 0) {
+        e.preventDefault();
+        setWikiState((prev) =>
+          prev ? { ...prev, activeIndex: Math.max(0, prev.activeIndex - 1) } : null
+        );
+        return;
+      }
+      if (e.key === 'Enter' && totalItems > 0) {
+        e.preventDefault();
+        const idxSelected = Math.min(wikiState.activeIndex, totalItems - 1);
+        if (idxSelected < wikiMatches.length) {
+          handleInsertWikiLink(wikiMatches[idxSelected].title || 'Sans titre', false);
+        } else if (wikiShowCreate) {
+          handleInsertWikiLink(wikiState.query.trim(), true);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setWikiState(null);
+        return;
+      }
+    }
+
     if (slashState?.open && slashState.blockId === block.id) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -828,17 +996,18 @@ export function BlockEditor({
     const shortcut = detectMarkdownShortcut(plainText);
     if (shortcut) {
       if (shortcut.type === 'divider') {
+        const nextPara = buildNewBlock('paragraph');
         updateBlocks(
-          page.blocks
-            .flatMap((b) =>
-              b.id === block.id
-                ? [
-                    { id: block.id, type: 'divider' as BlockType, content: '' },
-                    buildNewBlock('paragraph'),
-                  ]
-                : [b]
-            )
+          page.blocks.flatMap((b) =>
+            b.id === block.id
+              ? [
+                  { id: block.id, type: 'divider' as BlockType, content: '' },
+                  nextPara,
+                ]
+              : [b]
+          )
         );
+        focusBlock(nextPara.id, false);
         return;
       }
       const patch: Partial<Block> = {
@@ -855,6 +1024,27 @@ export function BlockEditor({
     }
 
     updateBlock(block.id, { content: html });
+
+    // Détecter l'autocomplétion [[Page]]
+    const wikiMatch = plainText.match(/\[\[([^\]\n]{0,60})$/);
+    if (wikiMatch) {
+      const el = fieldRefs.current[block.id];
+      const rect = el?.getBoundingClientRect();
+      setSlashState(null);
+      setWikiState({
+        open: true,
+        blockId: block.id,
+        query: wikiMatch[1] ?? '',
+        activeIndex: 0,
+        position: {
+          top: (rect?.bottom ?? 200) + 6,
+          left: rect?.left ?? 200,
+        },
+      });
+      return;
+    } else if (wikiState?.open && wikiState.blockId === block.id) {
+      setWikiState(null);
+    }
 
     // Détecter la commande /
     const slashMatch = plainText.match(/(?:^|\s)\/([^\s]*)$/);
@@ -1064,8 +1254,62 @@ export function BlockEditor({
           }}
           placeholder="Sans titre"
           aria-label="Titre de la page"
-          className="w-full resize-none overflow-hidden bg-transparent text-[clamp(2rem,3.4vw,2.5rem)] font-bold leading-[1.18] tracking-[-0.02em] text-[#37352F] dark:text-white placeholder:text-[#37352F]/25 dark:placeholder:text-white/25 focus:outline-none mb-5"
+          className="w-full resize-none overflow-hidden bg-transparent text-[clamp(2rem,3.4vw,2.5rem)] font-bold leading-[1.18] tracking-[-0.02em] text-[#37352F] dark:text-white placeholder:text-[#37352F]/25 dark:placeholder:text-white/25 focus:outline-none mb-2"
         />
+
+        {/* Étiquettes de la page (explicites + #tags en ligne) */}
+        <div className="flex flex-wrap items-center gap-1.5 mb-5">
+          {extractTagsFromPage(page).map((tag) => {
+            const isExplicit = Boolean(page.tags?.some((t) => normalizeTag(t) === tag));
+            return (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#37352F]/[0.05] dark:bg-white/[0.07] text-[#37352F]/75 dark:text-white/75"
+              >
+                <Hash className="w-2.5 h-2.5 opacity-60" />
+                {tag}
+                {isExplicit && !page.locked && (
+                  <button
+                    type="button"
+                    aria-label={`Retirer l’étiquette ${tag}`}
+                    onClick={() =>
+                      onUpdatePage(page.id, {
+                        tags: (page.tags ?? []).filter((t) => normalizeTag(t) !== tag),
+                      })
+                    }
+                    className="ml-0.5 opacity-60 hover:opacity-100"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+          {!page.locked && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const norm = normalizeTag(tagDraft);
+                if (!norm || norm.length < 2) return;
+                const current = page.tags ?? [];
+                if (!current.some((t) => normalizeTag(t) === norm)) {
+                  onUpdatePage(page.id, { tags: [...current, norm] });
+                }
+                setTagDraft('');
+              }}
+              className="inline-flex items-center"
+            >
+              <input
+                type="text"
+                value={tagDraft}
+                onChange={(e) => setTagDraft(e.target.value)}
+                placeholder="+ étiquette"
+                aria-label="Ajouter une étiquette"
+                className="w-24 focus:w-32 transition-all bg-transparent px-1.5 py-0.5 text-[11px] text-[#37352F]/75 dark:text-white/75 placeholder:text-[#37352F]/35 dark:placeholder:text-white/30 rounded hover:bg-[#37352F]/[0.04] focus:bg-[#37352F]/[0.05] dark:focus:bg-white/[0.06] focus:outline-none"
+              />
+            </form>
+          )}
+        </div>
 
         {page.locked && (
           <div className="mb-4 text-xs text-[#37352F]/55 dark:text-white/50">
@@ -1077,7 +1321,7 @@ export function BlockEditor({
         {structuredAi && (
           <AiBlocksPreview
             title={structuredAi.title}
-            modelName={aiSettings.model}
+            modelName={resolveTaskModel(aiSettings, 'structured')}
             status={structuredAi.status}
             attempt={structuredAi.attempt}
             maxAttempts={structuredAi.maxAttempts}
@@ -1088,6 +1332,7 @@ export function BlockEditor({
             error={structuredAi.error}
             usedSchemaConstraint={structuredAi.usedSchemaConstraint}
             onAccept={(nextBlocks, summary) => {
+              onBeforeAiApply?.();
               updateBlocks(nextBlocks);
               setStructuredAi(null);
               onNotify(`Modifications appliquées : ${summary}`);
@@ -1230,12 +1475,16 @@ export function BlockEditor({
         {/* Liste des blocs */}
         <div className="space-y-1">
           {page.blocks.map((block, idx) => {
+            if (hiddenBlockIds.has(block.id)) return null;
+            const isHeading = block.type === 'h1' || block.type === 'h2' || block.type === 'h3';
+            const isFolded = (page.foldedHeadingIds ?? []).includes(block.id);
             const isDropTarget = dropTargetId === block.id && dragBlockId !== block.id;
             const numberedIdx = block.type === 'numbered' ? getNumberIndex(idx) : 0;
 
             return (
               <div
                 key={block.id}
+                id={`block-${block.id}`}
                 data-block-id={block.id}
                 draggable={!page.locked && block.type !== 'drawing'}
                 onDragStart={(e) => handleDragStart(e, block.id)}
@@ -1337,45 +1586,86 @@ export function BlockEditor({
                 {/* Contenu du bloc selon le type */}
                 <div className="flex-1 min-w-0">
                   {block.type === 'h1' && (
-                    <RichTextField
-                      id={block.id}
-                      value={block.content}
-                      placeholder={BLOCK_PLACEHOLDERS.h1}
-                      disabled={page.locked}
-                      onFocus={() => setFocusedBlockId(block.id)}
-                      onInput={(html, plain) => handleBlockInput(block, html, plain)}
-                      onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
-                      registerRef={registerRef}
-                      className="pt-5 pb-1 text-[1.75rem] font-bold leading-tight tracking-[-0.015em] text-[#37352F] dark:text-white"
-                    />
+                    <div className="flex items-center gap-1 pt-5 pb-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleHeadingFold(block.id)}
+                        aria-label={isFolded ? 'Déplier la section' : 'Replier la section'}
+                        className="p-0.5 rounded text-[#37352F]/40 hover:bg-[#37352F]/[0.07] dark:text-white/40 dark:hover:bg-white/[0.08] shrink-0"
+                      >
+                        <ChevronRight
+                          className={`w-4 h-4 transition-transform ${isFolded ? '' : 'rotate-90'}`}
+                        />
+                      </button>
+                      <RichTextField
+                        id={block.id}
+                        value={block.content}
+                        placeholder={BLOCK_PLACEHOLDERS.h1}
+                        disabled={page.locked}
+                        onFocus={() => setFocusedBlockId(block.id)}
+                        onInput={(html, plain) => handleBlockInput(block, html, plain)}
+                        onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                        registerRef={registerRef}
+                        className="flex-1 text-[1.75rem] font-bold leading-tight tracking-[-0.015em] text-[#37352F] dark:text-white"
+                      />
+                    </div>
                   )}
 
                   {block.type === 'h2' && (
-                    <RichTextField
-                      id={block.id}
-                      value={block.content}
-                      placeholder={BLOCK_PLACEHOLDERS.h2}
-                      disabled={page.locked}
-                      onFocus={() => setFocusedBlockId(block.id)}
-                      onInput={(html, plain) => handleBlockInput(block, html, plain)}
-                      onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
-                      registerRef={registerRef}
-                      className="pt-4 pb-1 text-[1.35rem] font-semibold leading-snug tracking-[-0.01em] text-[#37352F] dark:text-white"
-                    />
+                    <div className="flex items-center gap-1 pt-4 pb-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleHeadingFold(block.id)}
+                        aria-label={isFolded ? 'Déplier la section' : 'Replier la section'}
+                        className="p-0.5 rounded text-[#37352F]/40 hover:bg-[#37352F]/[0.07] dark:text-white/40 dark:hover:bg-white/[0.08] shrink-0"
+                      >
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 transition-transform ${isFolded ? '' : 'rotate-90'}`}
+                        />
+                      </button>
+                      <RichTextField
+                        id={block.id}
+                        value={block.content}
+                        placeholder={BLOCK_PLACEHOLDERS.h2}
+                        disabled={page.locked}
+                        onFocus={() => setFocusedBlockId(block.id)}
+                        onInput={(html, plain) => handleBlockInput(block, html, plain)}
+                        onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                        registerRef={registerRef}
+                        className="flex-1 text-[1.35rem] font-semibold leading-snug tracking-[-0.01em] text-[#37352F] dark:text-white"
+                      />
+                    </div>
                   )}
 
                   {block.type === 'h3' && (
-                    <RichTextField
-                      id={block.id}
-                      value={block.content}
-                      placeholder={BLOCK_PLACEHOLDERS.h3}
-                      disabled={page.locked}
-                      onFocus={() => setFocusedBlockId(block.id)}
-                      onInput={(html, plain) => handleBlockInput(block, html, plain)}
-                      onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
-                      registerRef={registerRef}
-                      className="pt-3 pb-0.5 text-[1.1rem] font-semibold leading-snug text-[#37352F] dark:text-white"
-                    />
+                    <div className="flex items-center gap-1 pt-3 pb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleHeadingFold(block.id)}
+                        aria-label={isFolded ? 'Déplier la section' : 'Replier la section'}
+                        className="p-0.5 rounded text-[#37352F]/40 hover:bg-[#37352F]/[0.07] dark:text-white/40 dark:hover:bg-white/[0.08] shrink-0"
+                      >
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 transition-transform ${isFolded ? '' : 'rotate-90'}`}
+                        />
+                      </button>
+                      <RichTextField
+                        id={block.id}
+                        value={block.content}
+                        placeholder={BLOCK_PLACEHOLDERS.h3}
+                        disabled={page.locked}
+                        onFocus={() => setFocusedBlockId(block.id)}
+                        onInput={(html, plain) => handleBlockInput(block, html, plain)}
+                        onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                        registerRef={registerRef}
+                        className="flex-1 text-[1.1rem] font-semibold leading-snug text-[#37352F] dark:text-white"
+                      />
+                    </div>
+                  )}
+                  {isHeading && isFolded && (
+                    <span className="ml-6 text-[11px] text-[#37352F]/45 dark:text-white/40 italic">
+                      Section repliée
+                    </span>
                   )}
 
                   {block.type === 'paragraph' && (
@@ -1704,6 +1994,9 @@ export function BlockEditor({
                     <DatabaseBlock
                       data={block.databaseData}
                       locked={page.locked}
+                      allDatabaseRows={allDatabaseRows}
+                      currentPageId={page.id}
+                      currentBlockId={block.id}
                       onChange={(nextDb) => updateBlock(block.id, { databaseData: nextDb })}
                       onAskAiForRow={(row: DatabaseRow) =>
                         onAskAiWithPrompt(
@@ -1725,6 +2018,87 @@ export function BlockEditor({
                           : undefined
                       }
                     />
+                  )}
+
+                  {block.type === 'math' && (
+                    <div className="my-2">
+                      <MathBlock
+                        latex={block.latex ?? block.content ?? ''}
+                        readOnly={page.locked}
+                        onChange={(nextLatex) =>
+                          updateBlock(block.id, { latex: nextLatex, content: nextLatex })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'mermaid' && (
+                    <div className="my-2">
+                      <MermaidBlock
+                        code={block.mermaidCode ?? block.content ?? ''}
+                        isDark={isDark}
+                        readOnly={page.locked}
+                        onChange={(nextCode) =>
+                          updateBlock(block.id, { mermaidCode: nextCode, content: nextCode })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {(block.type === 'image' || block.type === 'file') && (
+                    <div className="my-2">
+                      <AttachmentBlock
+                        mode={block.type}
+                        attachment={block.attachment}
+                        readOnly={page.locked}
+                        onChange={(nextAtt) =>
+                          updateBlock(block.id, {
+                            attachment: nextAtt,
+                            content: nextAtt?.name ?? '',
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'synced' && (
+                    <div className="my-2 rounded-xl border border-indigo-400/50 bg-indigo-50/40 dark:border-indigo-500/40 dark:bg-indigo-950/20 px-3 py-2">
+                      <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] font-medium text-indigo-700 dark:text-indigo-300">
+                        <span className="inline-flex items-center gap-1">
+                          <Link2 className="w-3 h-3" />
+                          Bloc synchronisé
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (block.syncedGroupId && navigator.clipboard) {
+                              void navigator.clipboard.writeText(block.syncedGroupId);
+                              onNotify('Identifiant de synchronisation copié.');
+                            }
+                          }}
+                          className="hover:underline font-mono opacity-80"
+                        >
+                          ID: {(block.syncedGroupId ?? '').slice(-6)}
+                        </button>
+                      </div>
+                      <RichTextField
+                        id={block.id}
+                        value={block.content}
+                        placeholder={BLOCK_PLACEHOLDERS.synced}
+                        disabled={page.locked}
+                        onFocus={() => setFocusedBlockId(block.id)}
+                        onInput={(html) => {
+                          if (block.syncedGroupId && onSyncedBlockChange) {
+                            onSyncedBlockChange(block.syncedGroupId, html);
+                          } else {
+                            updateBlock(block.id, { content: html });
+                          }
+                        }}
+                        onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                        registerRef={registerRef}
+                        className="text-[14px] leading-relaxed text-[#37352F] dark:text-white/90"
+                      />
+                    </div>
                   )}
                 </div>
               </div>
@@ -1787,6 +2161,56 @@ export function BlockEditor({
           }
           onClose={() => setSlashState(null)}
         />
+      )}
+
+      {wikiState?.open && !page.locked && (wikiMatches.length > 0 || wikiShowCreate) && (
+        <div
+          role="listbox"
+          aria-label="Lier une page existante"
+          style={{
+            top: Math.min(wikiState.position.top, typeof window !== 'undefined' ? window.innerHeight - 240 : 400),
+            left: Math.min(wikiState.position.left, typeof window !== 'undefined' ? window.innerWidth - 280 : 300),
+          }}
+          className="fixed z-50 w-64 max-h-60 overflow-y-auto notion-scroll rounded-lg bg-white dark:bg-[#252525] border border-[#37352F]/14 dark:border-white/14 shadow-[0_12px_32px_rgba(15,15,15,0.2)] py-1"
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#37352F]/50 dark:text-white/45">
+            Lier une page [[…]]
+          </div>
+          {wikiMatches.map((p, i) => (
+            <button
+              key={p.id}
+              type="button"
+              role="option"
+              aria-selected={wikiState.activeIndex === i}
+              onClick={() => handleInsertWikiLink(p.title || 'Sans titre', false)}
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-left ${
+                wikiState.activeIndex === i
+                  ? 'bg-[#2383E2]/12 dark:bg-[#3D98F0]/20 text-[#2383E2] dark:text-[#58A6F5]'
+                  : 'text-[#37352F] dark:text-white/90 hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08]'
+              }`}
+            >
+              <span aria-hidden="true">{p.icon}</span>
+              <span className="truncate">{p.title || 'Sans titre'}</span>
+            </button>
+          ))}
+          {wikiShowCreate && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={wikiState.activeIndex === wikiMatches.length}
+              onClick={() => handleInsertWikiLink(wikiState.query.trim(), true)}
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-left border-t border-[#37352F]/8 dark:border-white/8 ${
+                wikiState.activeIndex === wikiMatches.length
+                  ? 'bg-[#2383E2]/12 dark:bg-[#3D98F0]/20 text-[#2383E2] dark:text-[#58A6F5]'
+                  : 'text-[#2383E2] dark:text-[#58A6F5] hover:bg-[#37352F]/[0.06] dark:hover:bg-white/[0.08]'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Créer « {wikiState.query.trim()} »</span>
+            </button>
+          )}
+        </div>
       )}
 
       {/* Barre flottante de formatage + IA sur sélection */}
@@ -1857,11 +2281,14 @@ export function BlockEditor({
             <button
               type="button"
               onClick={() => {
-                const url = window.prompt('Adresse du lien (https://…) :');
-                if (url && /^https?:\/\//i.test(url.trim())) {
-                  applyFormat('createLink', url.trim());
+                const sel = window.getSelection();
+                if (sel && sel.rangeCount > 0) {
+                  savedRangeRef.current = sel.getRangeAt(0).cloneRange();
                 }
-                setSelectionBar(null);
+                setLinkDraftUrl('https://');
+                setSelectionBar((prev) =>
+                  prev ? { ...prev, showAiMenu: false, showLinkInput: !prev.showLinkInput } : null
+                );
               }}
               aria-label="Ajouter un lien"
               className="p-1.5 rounded hover:bg-[#37352F]/[0.07] dark:hover:bg-white/[0.1]"
@@ -1869,6 +2296,54 @@ export function BlockEditor({
               <LinkIcon className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          {selectionBar.showLinkInput && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleanedUrl = linkDraftUrl.trim();
+                if (/^https?:\/\//i.test(cleanedUrl)) {
+                  const sel = window.getSelection();
+                  if (savedRangeRef.current && sel) {
+                    sel.removeAllRanges();
+                    sel.addRange(savedRangeRef.current);
+                  }
+                  applyFormat('createLink', cleanedUrl);
+                  onNotify('Lien ajouté.');
+                } else {
+                  onNotify('URL invalide (utilisez http:// ou https://).');
+                }
+                savedRangeRef.current = null;
+                setLinkDraftUrl('');
+                setSelectionBar(null);
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="mt-1.5 p-2 w-72 flex items-center gap-1.5 rounded-lg bg-white dark:bg-[#252525] border border-[#37352F]/14 dark:border-white/14 shadow-[0_12px_32px_rgba(15,15,15,0.2)]"
+            >
+              <input
+                type="url"
+                autoFocus
+                value={linkDraftUrl}
+                onChange={(e) => setLinkDraftUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    savedRangeRef.current = null;
+                    setSelectionBar((prev) => (prev ? { ...prev, showLinkInput: false } : null));
+                  }
+                }}
+                placeholder="https://exemple.fr"
+                aria-label="Adresse du lien"
+                className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-[#F7F7F5] dark:bg-[#1E1E1E] border border-[#37352F]/12 dark:border-white/12 text-[#37352F] dark:text-white focus:outline-none focus:border-[#2383E2]"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1 text-xs font-medium rounded bg-[#2383E2] text-white hover:bg-[#1A6FC4] shrink-0"
+              >
+                OK
+              </button>
+            </form>
+          )}
 
           {selectionBar.showAiMenu && (
             <div className="mt-1.5 w-60 max-h-72 overflow-y-auto notion-scroll rounded-lg bg-white dark:bg-[#252525] border border-[#37352F]/14 dark:border-white/14 shadow-[0_12px_32px_rgba(15,15,15,0.2)] py-1.5">

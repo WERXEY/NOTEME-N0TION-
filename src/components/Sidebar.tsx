@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import type { DragEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
   Cpu,
   Download,
+  Hash,
   Home,
   Moon,
   Network,
@@ -18,7 +20,11 @@ import {
 } from 'lucide-react';
 import type { AIConnectionInfo, AISettings, Page } from '../types';
 import { USER_AVATAR } from '../data/covers';
-import { getChildPages } from '../utils/workspaceLogic';
+import {
+  filterPagesByTag,
+  getAllWorkspaceTags,
+  getChildPages,
+} from '../utils/workspaceLogic';
 
 interface SidebarProps {
   pages: Page[];
@@ -33,6 +39,7 @@ interface SidebarProps {
   onGoHome: () => void;
   onSelectPage: (pageId: string) => void;
   onCreatePage: (parentId: string | null) => void;
+  onMovePage?: (draggedId: string, targetId: string, position: 'before' | 'after' | 'inside') => void;
   onToggleFavorite: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onOpenSearch: () => void;
@@ -58,6 +65,7 @@ export function Sidebar({
   onGoHome,
   onSelectPage,
   onCreatePage,
+  onMovePage,
   onToggleFavorite,
   onDeletePage,
   onOpenSearch,
@@ -72,12 +80,42 @@ export function Sidebar({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     page_roadmap: true,
   });
+  const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
+  const [dragPageId, setDragPageId] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState<{
+    targetId: string;
+    position: 'before' | 'after' | 'inside';
+  } | null>(null);
 
+  const allTags = useMemo(() => getAllWorkspaceTags(pages), [pages]);
   const favorites = pages.filter((p) => !p.isDeleted && p.isFavorite);
   const rootPages = getChildPages(pages, null);
+  const filteredPages = activeTagFilter ? filterPagesByTag(pages, activeTagFilter) : null;
 
   const toggleExpand = (id: string) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleDragOverRow = (e: DragEvent<HTMLDivElement>, targetId: string) => {
+    if (!onMovePage || !dragPageId || dragPageId === targetId) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const position: 'before' | 'after' | 'inside' =
+      relY < 0.25 ? 'before' : relY > 0.75 ? 'after' : 'inside';
+    setDropHint({ targetId, position });
+  };
+
+  const handleDropOnRow = (e: DragEvent<HTMLDivElement>, targetId: string) => {
+    e.preventDefault();
+    if (onMovePage && dragPageId && dropHint && dropHint.targetId === targetId) {
+      onMovePage(dragPageId, targetId, dropHint.position);
+      if (dropHint.position === 'inside') {
+        setExpanded((prev) => ({ ...prev, [targetId]: true }));
+      }
+    }
+    setDragPageId(null);
+    setDropHint(null);
   };
 
   const renderTree = (list: Page[], depth = 0) => {
@@ -86,15 +124,38 @@ export function Sidebar({
       const hasChildren = children.length > 0;
       const isExpanded = Boolean(expanded[page.id]);
       const isActive = activeMode === 'page' && activePageId === page.id;
+      const isDropTarget = dropHint?.targetId === page.id;
 
       return (
         <div key={page.id}>
           <div
+            draggable={Boolean(onMovePage)}
+            onDragStart={(e) => {
+              setDragPageId(page.id);
+              e.dataTransfer.effectAllowed = 'move';
+            }}
+            onDragEnd={() => {
+              setDragPageId(null);
+              setDropHint(null);
+            }}
+            onDragOver={(e) => handleDragOverRow(e, page.id)}
+            onDragLeave={() => {
+              setDropHint((curr) => (curr?.targetId === page.id ? null : curr));
+            }}
+            onDrop={(e) => handleDropOnRow(e, page.id)}
             style={{ paddingLeft: `${4 + depth * 12}px` }}
             className={`group flex items-center gap-0.5 pr-1 py-1 rounded-md text-[13px] transition-colors ${
               isActive
                 ? 'bg-[#37352F]/[0.08] dark:bg-white/[0.1] text-[#37352F] dark:text-white font-medium'
                 : 'text-[#37352F]/75 dark:text-white/70 hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]'
+            } ${
+              isDropTarget && dropHint.position === 'before'
+                ? 'border-t-2 border-[#2383E2]'
+                : isDropTarget && dropHint.position === 'after'
+                  ? 'border-b-2 border-[#2383E2]'
+                  : isDropTarget && dropHint.position === 'inside'
+                    ? 'ring-1 ring-[#2383E2] bg-[#2383E2]/[0.08]'
+                    : ''
             }`}
           >
             <button
@@ -358,10 +419,49 @@ export function Sidebar({
             </div>
           )}
 
+          {allTags.length > 0 && (
+            <div>
+              <div className="px-2.5 mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[#37352F]/45 dark:text-white/40">
+                  Étiquettes
+                </span>
+                {activeTagFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTagFilter(null)}
+                    className="text-[10px] text-[#2383E2] dark:text-[#58A6F5] hover:underline"
+                  >
+                    Effacer
+                  </button>
+                )}
+              </div>
+              <div className="px-2 flex flex-wrap gap-1">
+                {allTags.slice(0, 12).map((item) => (
+                  <button
+                    key={item.tag}
+                    type="button"
+                    onClick={() =>
+                      setActiveTagFilter((prev) => (prev === item.tag ? null : item.tag))
+                    }
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10.5px] transition-colors ${
+                      activeTagFilter === item.tag
+                        ? 'bg-[#2383E2] text-white font-medium'
+                        : 'bg-[#37352F]/[0.05] dark:bg-white/[0.06] text-[#37352F]/70 dark:text-white/65 hover:bg-[#37352F]/[0.1]'
+                    }`}
+                  >
+                    <Hash className="w-2.5 h-2.5" />
+                    {item.tag}
+                    <span className="opacity-60 ml-0.5 tabular-nums">{item.count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div>
             <div className="px-2.5 mb-1 flex items-center justify-between">
               <span className="text-[11px] font-medium text-[#37352F]/45 dark:text-white/40">
-                Pages privées
+                {activeTagFilter ? `Pages · #${activeTagFilter}` : 'Pages privées'}
               </span>
               <button
                 type="button"
@@ -372,7 +472,40 @@ export function Sidebar({
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="space-y-0.5">{renderTree(rootPages)}</div>
+            {filteredPages ? (
+              <div className="space-y-0.5">
+                {filteredPages.map((page) => {
+                  const isActive = activeMode === 'page' && activePageId === page.id;
+                  return (
+                    <button
+                      key={page.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectPage(page.id);
+                        onCloseMobile();
+                      }}
+                      className={`w-full flex items-center gap-2 px-2.5 py-1 rounded-md text-[13px] text-left transition-colors ${
+                        isActive
+                          ? 'bg-[#37352F]/[0.08] dark:bg-white/[0.1] text-[#37352F] dark:text-white font-medium'
+                          : 'text-[#37352F]/75 dark:text-white/70 hover:bg-[#37352F]/[0.05] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                        {page.icon}
+                      </span>
+                      <span className="truncate">{page.title || 'Sans titre'}</span>
+                    </button>
+                  );
+                })}
+                {filteredPages.length === 0 && (
+                  <p className="px-2.5 py-2 text-[11px] text-[#37352F]/45 dark:text-white/40">
+                    Aucune page avec cette étiquette.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-0.5">{renderTree(rootPages)}</div>
+            )}
           </div>
         </div>
 

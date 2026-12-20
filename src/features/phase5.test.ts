@@ -9,6 +9,7 @@ import {
   rankHybridSearch,
   tokenize,
 } from './semantic-search/engine';
+import { buildEmbeddingsEndpoint } from './semantic-search/vectorStore';
 import {
   buildKnowledgeGraph,
   extractWikiLinks,
@@ -141,6 +142,9 @@ test('handwriting-ocr: conversion texte OCR vers LaTeX', () => {
   assert.equal(convertTextToLatex('alpha + beta <= gamma'), '\\alpha + \\beta \\le \\gamma');
   assert.equal(convertTextToLatex('sqrt(x) + 1/2'), '\\sqrt{x} + \\frac{1}{2}');
   assert.equal(convertTextToLatex('x² -> infini'), 'x^2 \\rightarrow \\infty');
+  assert.equal(convertTextToLatex('alpha/beta'), '\\frac{\\alpha}{\\beta}');
+  assert.equal(convertTextToLatex('12/05/2026'), '12/05/2026');
+  assert.equal(convertTextToLatex('https://exemple.fr/a/b'), 'https://exemple.fr/a/b');
 });
 
 test('flashcards: extraction locale, SM-2, parsing JSON IA et QCM', () => {
@@ -205,4 +209,34 @@ test('web-clipper: nettoyage HTML, titre et conversion en blocs', () => {
   assert.equal(result.title, 'Mon article local');
   assert.equal(result.blocks[0].type, 'callout');
   assert.ok(result.blocks.some((b) => b.type === 'bullet'));
+
+  const withPre = stripHtmlNoise('<article><p>' + 'a'.repeat(130) + '</p><pre>ligne1\n  ligne2</pre></article>');
+  assert.ok(withPre.includes('ligne1\n  ligne2'));
+
+  const escapedSource = clipWebContentToBlocks({
+    url: 'https://exemple.fr/?q=<script>',
+    rawContent: 'Texte simple',
+  });
+  assert.equal(escapedSource.blocks[0].content.includes('<script>'), false);
+  assert.ok(escapedSource.blocks[0].content.includes('&lt;script&gt;'));
 });
+
+test('semantic-search: buildEmbeddingsEndpoint normalise Ollama et OpenAI-compatible', () => {
+  assert.equal(
+    buildEmbeddingsEndpoint({ ...DEFAULT_AI_SETTINGS, provider: 'ollama', baseUrl: 'http://localhost:11434' }),
+    'http://localhost:11434/api/embed'
+  );
+  assert.equal(
+    buildEmbeddingsEndpoint({ ...DEFAULT_AI_SETTINGS, provider: 'ollama', baseUrl: 'http://localhost:11434/v1/' }),
+    'http://localhost:11434/api/embed'
+  );
+  assert.equal(
+    buildEmbeddingsEndpoint({ ...DEFAULT_AI_SETTINGS, provider: 'lmstudio', baseUrl: 'http://localhost:1234' }),
+    'http://localhost:1234/v1/embeddings'
+  );
+  assert.equal(
+    buildEmbeddingsEndpoint({ ...DEFAULT_AI_SETTINGS, provider: 'lmstudio', baseUrl: 'http://localhost:1234/v1' }),
+    'http://localhost:1234/v1/embeddings'
+  );
+});
+

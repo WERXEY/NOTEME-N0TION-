@@ -19,6 +19,7 @@ import {
   runStructuredAiBlocks,
   type AIBlockResponse,
 } from '../features/ai-blocks';
+import { applyTaskModel, resolveTaskModel } from '../features/model-routing';
 
 interface AiPanelProps {
   isOpen: boolean;
@@ -83,6 +84,12 @@ export function AiPanel({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isStreaming]);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const runBlocksMode = async (prompt: string) => {
     if (!activePage || !prompt.trim() || isStreaming) return;
     setInput('');
@@ -108,9 +115,10 @@ export function AiPanel({
       response: null,
     });
 
+    const routedStructured = applyTaskModel(settings, 'structured');
     try {
       const result = await runStructuredAiBlocks({
-        settings,
+        settings: routedStructured,
         page: activePage,
         instruction: prompt,
         extraContext: extraContext || undefined,
@@ -151,7 +159,7 @@ export function AiPanel({
             ? {
                 ...prev,
                 status: 'error',
-                error: describeLocalError(err, settings),
+                error: describeLocalError(err, routedStructured),
               }
             : null
         );
@@ -190,13 +198,14 @@ export function AiPanel({
       contextPageTitles: contextPages.map((p) => p.title || 'Sans titre'),
     };
 
+    const routedWriting = applyTaskModel(settings, 'writing');
     const assistantId = createId('msg');
     const placeholderMsg: AIMessage = {
       id: assistantId,
       role: 'assistant',
       content: '',
       createdAt: Date.now(),
-      model: settings.model,
+      model: routedWriting.model,
     };
 
     setMessages((prev) => [...prev, userMsg, placeholderMsg]);
@@ -220,9 +229,9 @@ export function AiPanel({
 
     try {
       const finalText = await streamLocalChat({
-        settings,
+        settings: routedWriting,
         messages: [
-          { role: 'system', content: settings.systemPrompt },
+          { role: 'system', content: routedWriting.systemPrompt },
           ...historyTurns,
           { role: 'user', content: finalUserContent },
         ],
@@ -251,7 +260,7 @@ export function AiPanel({
           )
         );
       } else {
-        const message = describeLocalError(err, settings);
+        const message = describeLocalError(err, routedWriting);
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
@@ -339,7 +348,7 @@ export function AiPanel({
         {pendingBlocks && activePage && (
           <AiBlocksPreview
             title="Outils de blocs"
-            modelName={settings.model}
+            modelName={resolveTaskModel(settings, 'structured')}
             status={pendingBlocks.status}
             attempt={pendingBlocks.attempt}
             maxAttempts={pendingBlocks.maxAttempts}

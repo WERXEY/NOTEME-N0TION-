@@ -21,6 +21,7 @@ import {
   runStructuredAiBlocks,
   type AIBlockResponse,
 } from '../ai-blocks';
+import { applyTaskModel, resolveTaskModel } from '../model-routing';
 import { buildDrawingBlockFromPage, parseLocalDocument } from './documentImportService';
 import {
   OCR_LANGUAGES,
@@ -223,9 +224,10 @@ export function DocumentImportModal({
       response: null,
     });
 
+    const routedSettings = applyTaskModel(aiSettings, 'structured');
     try {
       const res = await runStructuredAiBlocks({
-        settings: aiSettings,
+        settings: routedSettings,
         page: { ...previewPage, blocks: [] },
         instruction: `Convertis et structure ce document importé (${FORMAT_META[parsed.format].label}) en blocs Atelier Notes propres et fidèles (titres h1/h2/h3, paragraphes, listes à puces, tâches, tableaux si pertinent) sans inventer d'informations :\n\n"""\n${clipped}\n"""`,
         signal: controller.signal,
@@ -266,7 +268,7 @@ export function DocumentImportModal({
           ? {
               ...prev,
               status: 'error',
-              error: describeLocalError(err, aiSettings),
+              error: describeLocalError(err, routedSettings),
             }
           : null
       );
@@ -678,7 +680,7 @@ export function DocumentImportModal({
               {aiPreview && (
                 <AiBlocksPreview
                   title="Structuration du document importé"
-                  modelName={aiSettings.model}
+                  modelName={resolveTaskModel(aiSettings, 'structured')}
                   status={aiPreview.status}
                   attempt={aiPreview.attempt}
                   maxAttempts={aiPreview.maxAttempts}

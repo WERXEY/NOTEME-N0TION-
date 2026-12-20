@@ -433,6 +433,48 @@ export async function streamLocalChat(params: {
   let buffer = '';
   let fullText = '';
 
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line) return;
+
+    if (isOllama) {
+      try {
+        const parsed = JSON.parse(line) as {
+          message?: { content?: string };
+          error?: string;
+        };
+        if (parsed.error) throw new Error(parsed.error);
+        const delta = parsed.message?.content ?? '';
+        if (delta) {
+          fullText += delta;
+          onToken?.(delta, fullText);
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof SyntaxError) return;
+        throw parseErr;
+      }
+    } else {
+      if (!line.startsWith('data:')) return;
+      const payloadStr = line.slice(5).trim();
+      if (payloadStr === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(payloadStr) as {
+          choices?: Array<{ delta?: { content?: string } }>;
+          error?: { message?: string };
+        };
+        if (parsed.error?.message) throw new Error(parsed.error.message);
+        const delta = parsed.choices?.[0]?.delta?.content ?? '';
+        if (delta) {
+          fullText += delta;
+          onToken?.(delta, fullText);
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof SyntaxError) return;
+        throw parseErr;
+      }
+    }
+  };
+
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -442,46 +484,13 @@ export async function streamLocalChat(params: {
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) continue;
-
-      if (isOllama) {
-        try {
-          const parsed = JSON.parse(line) as {
-            message?: { content?: string };
-            error?: string;
-          };
-          if (parsed.error) throw new Error(parsed.error);
-          const delta = parsed.message?.content ?? '';
-          if (delta) {
-            fullText += delta;
-            onToken?.(delta, fullText);
-          }
-        } catch (parseErr) {
-          if (parseErr instanceof SyntaxError) continue;
-          throw parseErr;
-        }
-      } else {
-        if (!line.startsWith('data:')) continue;
-        const payloadStr = line.slice(5).trim();
-        if (payloadStr === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(payloadStr) as {
-            choices?: Array<{ delta?: { content?: string } }>;
-            error?: { message?: string };
-          };
-          if (parsed.error?.message) throw new Error(parsed.error.message);
-          const delta = parsed.choices?.[0]?.delta?.content ?? '';
-          if (delta) {
-            fullText += delta;
-            onToken?.(delta, fullText);
-          }
-        } catch (parseErr) {
-          if (parseErr instanceof SyntaxError) continue;
-          throw parseErr;
-        }
-      }
+      processLine(rawLine);
     }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    processLine(buffer);
   }
 
   return fullText;

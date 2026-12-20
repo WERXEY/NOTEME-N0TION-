@@ -5,6 +5,7 @@ import { clipWebContentToBlocks, isValidHttpUrl } from './webClipLogic';
 
 interface WebClipperModalProps {
   isOpen: boolean;
+  hasActivePage?: boolean;
   onClose: () => void;
   onInsert: (payload: {
     destination: 'new_page' | 'active_page';
@@ -13,7 +14,12 @@ interface WebClipperModalProps {
   }) => void;
 }
 
-export function WebClipperModal({ isOpen, onClose, onInsert }: WebClipperModalProps) {
+export function WebClipperModal({
+  isOpen,
+  hasActivePage = true,
+  onClose,
+  onInsert,
+}: WebClipperModalProps) {
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [rawContent, setRawContent] = useState('');
@@ -21,6 +27,7 @@ export function WebClipperModal({ isOpen, onClose, onInsert }: WebClipperModalPr
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const effectiveDestination: 'new_page' | 'active_page' = hasActivePage ? destination : 'new_page';
 
   const handleClose = useCallback(() => {
     onClose();
@@ -92,7 +99,7 @@ export function WebClipperModal({ isOpen, onClose, onInsert }: WebClipperModalPr
       return;
     }
     onInsert({
-      destination,
+      destination: effectiveDestination,
       title: preview.title,
       blocks: preview.blocks,
     });
@@ -223,16 +230,22 @@ export function WebClipperModal({ isOpen, onClose, onInsert }: WebClipperModalPr
               <input
                 type="radio"
                 name="webclip-dest"
-                checked={destination === 'new_page'}
+                checked={effectiveDestination === 'new_page'}
                 onChange={() => setDestination('new_page')}
               />
               Nouvelle page
             </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <label
+              className={`inline-flex items-center gap-1.5 ${
+                hasActivePage ? 'cursor-pointer' : 'cursor-not-allowed opacity-45'
+              }`}
+              title={hasActivePage ? undefined : 'Ouvrez une page pour y ajouter le contenu'}
+            >
               <input
                 type="radio"
                 name="webclip-dest"
-                checked={destination === 'active_page'}
+                disabled={!hasActivePage}
+                checked={effectiveDestination === 'active_page'}
                 onChange={() => setDestination('active_page')}
               />
               Ajouter à la page active

@@ -224,6 +224,7 @@ async function parsePdfFile(
   const pageTexts: string[] = [];
   const renderedPages: RenderedDocumentPage[] = [];
 
+  try {
   for (let p = 1; p <= pageCount; p++) {
     checkAborted(options.signal);
     const pct = 10 + Math.round(((p - 1) / pageCount) * 55);
@@ -277,6 +278,9 @@ async function parsePdfFile(
         });
       }
     }
+  }
+  } finally {
+    await loadingTask.destroy();
   }
 
   const totalExtractedChars = pageTexts.join('').replace(/\s+/g, '').length;

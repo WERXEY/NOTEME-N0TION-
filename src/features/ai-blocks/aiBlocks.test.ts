@@ -235,3 +235,21 @@ test('validateAiBlockResponse recovers common local-model insert_block shapes an
     assert.equal(aliasNode.value.actions[0].block.props?.databaseData?.viewMode, 'calendar');
   }
 });
+
+test('applyToolCalls update_block initializes safe defaults when switching block types', () => {
+  const initial: Block[] = [
+    { id: 'b1', type: 'paragraph', content: 'Tableau' },
+    { id: 'b2', type: 'paragraph', content: 'Base' },
+    { id: 'b3', type: 'paragraph', content: 'Dessin' },
+  ];
+  const report = applyToolCalls(initial, [
+    { tool: 'update_block', blockId: 'b1', patch: { type: 'table' } },
+    { tool: 'update_block', blockId: 'b2', patch: { type: 'database' } },
+    { tool: 'update_block', blockId: 'b3', patch: { type: 'drawing' } },
+  ]);
+  assert.equal(report.updatedCount, 3);
+  assert.ok(report.nextBlocks[0].tableData);
+  assert.ok(report.nextBlocks[1].databaseData);
+  assert.ok(report.nextBlocks[2].drawingData);
+});
+

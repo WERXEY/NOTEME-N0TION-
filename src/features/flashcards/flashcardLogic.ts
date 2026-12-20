@@ -267,3 +267,44 @@ export function saveFlashcardsForPage(pageId: string, cards: Flashcard[]): void 
     // Ignore quota errors
   }
 }
+
+export interface DueFlashcardsSummary {
+  dueCount: number;
+  totalCount: number;
+  pageIdsWithDue: string[];
+}
+
+export function getDueFlashcardsSummary(
+  activePageIds?: string[],
+  now = new Date()
+): DueFlashcardsSummary {
+  try {
+    const raw = localStorage.getItem(FLASHCARDS_STORAGE_KEY);
+    if (!raw) return { dueCount: 0, totalCount: 0, pageIdsWithDue: [] };
+    const parsed = JSON.parse(raw) as Record<string, Flashcard[]>;
+    const allowed = activePageIds ? new Set(activePageIds) : null;
+    const nowMs = now.getTime();
+    let dueCount = 0;
+    let totalCount = 0;
+    const pageIdsWithDue: string[] = [];
+
+    for (const [pageId, cards] of Object.entries(parsed)) {
+      if (allowed && !allowed.has(pageId)) continue;
+      if (!Array.isArray(cards)) continue;
+      let pageHasDue = false;
+      for (const c of cards) {
+        totalCount++;
+        const dueMs = new Date(c.nextReviewAt).getTime();
+        if (!Number.isFinite(dueMs) || dueMs <= nowMs) {
+          dueCount++;
+          pageHasDue = true;
+        }
+      }
+      if (pageHasDue) pageIdsWithDue.push(pageId);
+    }
+
+    return { dueCount, totalCount, pageIdsWithDue };
+  } catch {
+    return { dueCount: 0, totalCount: 0, pageIdsWithDue: [] };
+  }
+}

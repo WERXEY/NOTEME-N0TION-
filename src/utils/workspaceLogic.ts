@@ -17,11 +17,11 @@ export function stripHtml(html: string): string {
     .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
     .trim();
 }
 
@@ -90,7 +90,130 @@ export function getDescendantIds(pages: Page[], rootId: string): string[] {
 export function getChildPages(pages: Page[], parentId: string | null): Page[] {
   return pages
     .filter((p) => !p.isDeleted && p.parentId === parentId)
-    .sort((a, b) => a.createdAt - b.createdAt);
+    .sort((a, b) => {
+      const orderA = a.order ?? a.createdAt;
+      const orderB = b.order ?? b.createdAt;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.createdAt - b.createdAt;
+    });
+}
+
+/**
+ * Déplace une page dans l'arborescence (avant, après ou à l'intérieur d'une autre page)
+ * tout en empêchant de déplacer une page dans elle-même ou dans l'un de ses descendants.
+ */
+export function movePageInTree(
+  pages: Page[],
+  draggedId: string,
+  targetId: string,
+  position: 'before' | 'after' | 'inside'
+): Page[] {
+  if (!draggedId || !targetId || draggedId === targetId) return pages;
+  const dragged = pages.find((p) => p.id === draggedId && !p.isDeleted);
+  const target = pages.find((p) => p.id === targetId && !p.isDeleted);
+  if (!dragged || !target) return pages;
+
+  const descendants = new Set(getDescendantIds(pages, draggedId));
+  if (descendants.has(targetId)) return pages;
+
+  const nextParentId = position === 'inside' ? target.id : target.parentId;
+  const siblings = getChildPages(pages, nextParentId).filter((p) => p.id !== draggedId);
+
+  if (position === 'inside') {
+    siblings.push(dragged);
+  } else {
+    const targetIdx = siblings.findIndex((p) => p.id === targetId);
+    const insertIdx = targetIdx === -1 ? siblings.length : position === 'before' ? targetIdx : targetIdx + 1;
+    siblings.splice(insertIdx, 0, dragged);
+  }
+
+  const orderById = new Map<string, number>();
+  siblings.forEach((p, idx) => {
+    orderById.set(p.id, idx * 10);
+  });
+
+  return pages.map((p) => {
+    if (p.id === draggedId) {
+      return {
+        ...p,
+        parentId: nextParentId,
+        order: orderById.get(p.id) ?? 0,
+      };
+    }
+    if (orderById.has(p.id)) {
+      return {
+        ...p,
+        order: orderById.get(p.id),
+      };
+    }
+    return p;
+  });
+}
+
+export function normalizeTag(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^#+/, '')
+    .toLowerCase()
+    .replace(/\s+/g, '-');
+}
+
+/**
+ * Extrait les étiquettes explicites (page.tags) et les #tags en ligne d'une page
+ * (en ignorant les blocs de code et les codes couleur hexadécimaux).
+ */
+export function extractTagsFromPage(page: Page): string[] {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+
+  const pushTag = (raw: string) => {
+    const norm = normalizeTag(raw);
+    if (!norm || norm.length < 2 || norm.length > 32) return;
+    if (/^[0-9a-f]{3}$|^[0-9a-f]{6}$|^[0-9a-f]{8}$/i.test(norm)) return;
+    if (/^\d+$/.test(norm)) return;
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      tags.push(norm);
+    }
+  };
+
+  if (Array.isArray(page.tags)) {
+    for (const t of page.tags) {
+      if (typeof t === 'string') pushTag(t);
+    }
+  }
+
+  const tagRegex = /(?:^|[\s(\[{,;])#([a-zA-ZÀ-ÿ][a-zA-ZÀ-ÿ0-9_-]{1,31})/g;
+  for (const block of page.blocks) {
+    if (block.type === 'code') continue;
+    const text = stripHtml([block.content, block.toggleBody ?? ''].join(' '));
+    let m: RegExpExecArray | null;
+    while ((m = tagRegex.exec(text)) !== null) {
+      pushTag(m[1]);
+    }
+  }
+
+  return tags;
+}
+
+export function getAllWorkspaceTags(pages: Page[]): Array<{ tag: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const p of pages) {
+    if (p.isDeleted) continue;
+    for (const tag of extractTagsFromPage(p)) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  return Array.from(counts.entries())
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'fr'));
+}
+
+export function filterPagesByTag(pages: Page[], tag: string | null): Page[] {
+  const active = pages.filter((p) => !p.isDeleted);
+  if (!tag) return active;
+  const target = normalizeTag(tag);
+  return active.filter((p) => extractTagsFromPage(p).includes(target));
 }
 
 export interface MarkdownShortcutResult {
@@ -179,6 +302,27 @@ export function pageToPlainText(page: Page): string {
           );
         }
         break;
+      case 'math':
+        if (block.latex || text) {
+          lines.push(`$$\n${block.latex || text}\n$$`);
+        }
+        break;
+      case 'mermaid':
+        if (block.mermaidCode || text) {
+          lines.push(`\`\`\`mermaid\n${block.mermaidCode || text}\n\`\`\``);
+        }
+        break;
+      case 'image':
+        lines.push(`![${block.attachment?.caption || block.attachment?.name || 'Image'}]()`);
+        break;
+      case 'file':
+        if (block.attachment?.name) {
+          lines.push(`[Pièce jointe : ${block.attachment.name}]`);
+        }
+        break;
+      case 'synced':
+        if (text) lines.push(text);
+        break;
       default:
         if (text) lines.push(text);
     }
@@ -237,37 +381,37 @@ export function parseSimpleMarkdownToBlocks(markdown: string): Block[] {
         id: createId('blk'),
         type: 'todo',
         checked: todoMatch[1].toLowerCase() === 'x',
-        content: todoMatch[2],
+        content: sanitizeInlineHtml(todoMatch[2]),
       });
       continue;
     }
 
     if (trimmed.startsWith('### ')) {
-      blocks.push({ id: createId('blk'), type: 'h3', content: trimmed.slice(4) });
+      blocks.push({ id: createId('blk'), type: 'h3', content: sanitizeInlineHtml(trimmed.slice(4)) });
       continue;
     }
     if (trimmed.startsWith('## ')) {
-      blocks.push({ id: createId('blk'), type: 'h2', content: trimmed.slice(3) });
+      blocks.push({ id: createId('blk'), type: 'h2', content: sanitizeInlineHtml(trimmed.slice(3)) });
       continue;
     }
     if (trimmed.startsWith('# ')) {
-      blocks.push({ id: createId('blk'), type: 'h1', content: trimmed.slice(2) });
+      blocks.push({ id: createId('blk'), type: 'h1', content: sanitizeInlineHtml(trimmed.slice(2)) });
       continue;
     }
     if (trimmed.startsWith('> ')) {
-      blocks.push({ id: createId('blk'), type: 'quote', content: trimmed.slice(2) });
+      blocks.push({ id: createId('blk'), type: 'quote', content: sanitizeInlineHtml(trimmed.slice(2)) });
       continue;
     }
     if (/^[-*]\s+/.test(trimmed)) {
-      blocks.push({ id: createId('blk'), type: 'bullet', content: trimmed.replace(/^[-*]\s+/, '') });
+      blocks.push({ id: createId('blk'), type: 'bullet', content: sanitizeInlineHtml(trimmed.replace(/^[-*]\s+/, '')) });
       continue;
     }
     if (/^\d+\.\s+/.test(trimmed)) {
-      blocks.push({ id: createId('blk'), type: 'numbered', content: trimmed.replace(/^\d+\.\s+/, '') });
+      blocks.push({ id: createId('blk'), type: 'numbered', content: sanitizeInlineHtml(trimmed.replace(/^\d+\.\s+/, '')) });
       continue;
     }
 
-    blocks.push({ id: createId('blk'), type: 'paragraph', content: trimmed });
+    blocks.push({ id: createId('blk'), type: 'paragraph', content: sanitizeInlineHtml(trimmed) });
   }
 
   if (inCode && codeLines.length > 0) {
